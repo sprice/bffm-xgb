@@ -100,7 +100,7 @@ export function HomePage() {
           >
             GitHub
           </a>
-          . The models are public domain on{" "}
+          . The earlier models are on{" "}
           <a
             href="https://huggingface.co/shawnprice/bffm-xgb"
             target="_blank"

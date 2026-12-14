@@ -1,6 +1,3 @@
-import { repoFacts } from "../learn/content/data";
-import { formatR } from "../lib/utils";
-
 export function InfoCards() {
   return (
     <>
@@ -65,24 +62,20 @@ export function InfoCards() {
         </p>
 
         <p className="text-base text-text-muted leading-relaxed mt-3">
-          The model was trained on the 50 question IPIP-BFFM question set and
-          closely recovers your full 50-item scores from just 20 questions
-          (domain-balanced,{" "}
-          {`r ≈ ${formatR(repoFacts.baselineK20.domainBalancedR)}`}
-          ), edging out simple averaging of the standard 20-question Mini Big
-          Five form (MINI-IPIP,{" "}
-          {`r ≈ ${formatR(repoFacts.baselineK20.miniIpipStandaloneR)}`}
-          ).
+          The Mini-IPIP asks four questions per trait. XGBoost uses all 20
+          answers to estimate how you would score on the 50-item questionnaire.
+          We report Emotional Stability, so a higher score means less tendency
+          toward negative emotions.
         </p>
 
         <p className="text-sm text-text-muted leading-relaxed mt-3">
-          These figures measure how well the model reproduces the longer
-          assessment&rsquo;s own scores on a held-out split of the same dataset
-          &mdash; not external personality validity.
+          The ranges describe uncertainty about the answers you skipped.
+          They apply to individual scores. Your answers could change if you
+          took the questionnaire again.
         </p>
 
         <p className="text-base text-text-muted leading-relaxed mt-3">
-          Everything is open source on{" "}
+          The training code and this website are on{" "}
           <a
             href="https://github.com/sprice/bffm-xgb"
             target="_blank"
@@ -91,8 +84,7 @@ export function InfoCards() {
           >
             GitHub
           </a>
-          : the model, the training code, and this website. The model is public
-          domain on{" "}
+          . The earlier model is on{" "}
           <a
             href="https://huggingface.co/shawnprice/bffm-xgb"
             target="_blank"

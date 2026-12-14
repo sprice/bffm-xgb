@@ -55,7 +55,7 @@ export const chapter10Evaluation: Chapter = {
           "note",
           "Ceiling check, not validity",
           paragraph(
-            `The full-50 r ≈ 1 is a score-recovery ceiling: the target is a deterministic transform (domain mean -> percentile) of those same 50 items, so r ≈ 1 is expected and confirms the pipeline works rather than external-trait validity. The real operating-point accuracy is the deployed domain-balanced 20-item form at r ≈ ${repoFacts.baselineK20.domainBalancedR.toFixed(2)}.`,
+            `The full-50 r ≈ 1 is a score-recovery ceiling: the target is a deterministic transform (domain mean -> percentile) of those same 50 items, so r ≈ 1 is expected and confirms the pipeline works rather than external-trait validity. The historical model scored the correlation-ranked form at r ≈ ${repoFacts.baselineK20.domainBalancedR.toFixed(2)}.`,
           ),
         )}
       `,
