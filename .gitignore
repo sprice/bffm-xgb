@@ -127,3 +127,7 @@ data/processed/*
 data/processed/canonical_v1/*
 !data/processed/canonical_v1/split_metadata.json
 !data/processed/canonical_v1/first_item.json
+
+# Isolated compact research runs and aggregate reports
+.compact/
+reports/

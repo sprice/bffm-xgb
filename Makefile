@@ -79,14 +79,19 @@ _CALLER_PARALLEL_MAKEFLAGS = $(filter -j% -j --jobserver-auth=% --jobserver-fds=
 
 .PHONY: all setup setup-python setup-typescript setup-web download load norms norms-check provenance-check provenance-check-full verify-release pull-reference prepare correlations tune train train-1 train-2 train-3 validate baselines simulate export export-all export-repo-readme export-readme export-reference export-ablation-none export-ablation-focused figures research-eval research-eval-reference research-eval-ablation-none research-eval-ablation-focused research-summary research-summary-strict notes gen-docs check-docs refresh-docs upload-hf upload-hf-reference lint format typecheck ci test test-lib test-inference test-web fixtures smoke smoke-clean archive clean restore web-setup web-dev web-build deploy-web
 
-# Full pipeline, delegated to scripts/run-pipeline.sh -- the single source of
-# truth for the stage sequence, so `make all` and the script cannot drift (the
-# bug that once dropped gen-docs from this recipe). The script runs each stage as
-# a sub-make in order (parallelism stays inside train / research-eval) and adds
-# per-stage logging/timing, completed-stage checkpoints, and --resume. For a tuned
-# or partial run (thread counts, --reference-only, --start-stage, --resume), call
-# the script directly with its env vars/flags; plain `make all` is the full run.
-all:
+# One compact run. The historical all-variant workflow is opt-in.
+.PHONY: resume status historical-all
+all resume:
+	@command -v uv >/dev/null || { echo "Install uv first (docs/compact.md)"; exit 1; }
+	@uv sync --locked
+	@if [ "$$(uname -s)" = Darwin ]; then \
+		exec caffeinate -i uv run --no-sync python scripts/compact_run.py $@; \
+	else exec uv run --no-sync python scripts/compact_run.py $@; fi
+
+status:
+	uv run --no-sync python scripts/compact_run.py status
+
+historical-all:
 	bash scripts/run-pipeline.sh
 
 setup: setup-python setup-typescript setup-web
