@@ -10,7 +10,7 @@ const canonical = JSON.parse(
     resolve(__dirname, "..", "..", "..", "tests", "fixtures", "golden", "canonical_items.json"),
     "utf-8"
   )
-) as { domain_balanced_20: string[]; reverse_keyed: Record<string, boolean> };
+) as { mini_ipip_20: string[]; reverse_keyed: Record<string, boolean> };
 
 const REVERSE_KEYED = [
   "ext2", "ext4", "ext6", "ext8", "ext10",
@@ -89,7 +89,7 @@ describe("reverseScore", () => {
     // Ties reverse-score.ts to the canonical source of truth (derived from
     // lib.constants.REVERSE_KEYED): a reverse-keyed item maps 1 -> 5, a
     // forward-keyed item leaves 1 unchanged.
-    for (const id of canonical.domain_balanced_20) {
+    for (const id of canonical.mini_ipip_20) {
       const scored = reverseScore({ [id]: 1 })[id];
       if (canonical.reverse_keyed[id]) {
         expect(scored).toBe(5);

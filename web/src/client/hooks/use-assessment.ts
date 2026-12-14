@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ITEMS } from "../items";
 import type { Item, Likert } from "../types";
 
-const STORAGE_KEY = "bffm-session";
+const STORAGE_KEY = "bffm-session-mini-ipip-v1";
 const RESULTS_KEY = "bffm-results";
 
 let sessionCleared = false;
@@ -30,7 +30,7 @@ function loadSession(): SessionData | null {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const data = JSON.parse(raw) as SessionData & { activeIndex?: number };
-    if (!Array.isArray(data.orderIds) || data.orderIds.length !== ITEMS.length) return null;
+    if (!Array.isArray(data.orderIds) || data.orderIds.length !== ITEMS.length || new Set(data.orderIds).size !== ITEMS.length) return null;
     if (data.orderIds.some((id) => !itemsById.has(id))) return null;
     for (const [key, value] of Object.entries(data.responses)) {
       if (!itemsById.has(key)) return null;

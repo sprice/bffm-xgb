@@ -3,6 +3,7 @@
   "extends": "./tsconfig.server.json",
   "compilerOptions": {
     "noEmit": true,
+    "rootDir": "src",
     "module": "esnext",
     "moduleResolution": "bundler"
   },

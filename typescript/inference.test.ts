@@ -34,14 +34,14 @@ const FEATURE_NAMES = DOMAINS.flatMap((d) =>
 // Input A: Full 50-item response, repeating 1-5 pattern
 const INPUT_A_VALUES = Array.from({ length: 50 }, (_, i) => (i % 5) + 1);
 
-// Input B: the canonical deployed balanced-20 set (top-4 per domain), loaded
+// Input B: the canonical deployed Mini-IPIP set, loaded
 // from the committed fixture so it cannot drift from the pipeline's selection.
 const CANONICAL_20: string[] = HAS_CONFIG
   ? (
       JSON.parse(
         readFileSync(resolve(FIXTURE_DIR, "canonical_items.json"), "utf-8")
-      ) as { domain_balanced_20: string[] }
-    ).domain_balanced_20
+      ) as { mini_ipip_20: string[] }
+    ).mini_ipip_20
   : [];
 const INPUT_B_ITEMS: Record<string, number> = Object.fromEntries(
   CANONICAL_20.map((id, i) => [id, (i % 5) + 1])

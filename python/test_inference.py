@@ -44,12 +44,12 @@ FEATURE_NAMES = [f"{d}{i}" for d in DOMAINS for i in range(1, 11)]
 # Input A: Full 50-item response, repeating 1-5 pattern
 INPUT_A_VALUES = [float((i % 5) + 1) for i in range(50)]
 
-# Input B: the canonical deployed balanced-20 set (top-4 per domain), loaded
+# Input B: the canonical deployed Mini-IPIP set, loaded
 # from the committed fixture so it cannot drift from the pipeline's selection.
 if _CONFIG.exists():
     _CANONICAL_20 = json.loads(
         (FIXTURE_DIR / "canonical_items.json").read_text()
-    )["domain_balanced_20"]
+    )["mini_ipip_20"]
 else:
     _CANONICAL_20 = []
 INPUT_B_ITEMS = {

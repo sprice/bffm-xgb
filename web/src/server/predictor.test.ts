@@ -1,3 +1,4 @@
+import { ITEMS } from "../client/items";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,25 +35,9 @@ const DOMAINS = ["ext", "agr", "csn", "est", "opn"] as const;
 const QUANTILES = ["q05", "q50", "q95"] as const;
 
 // 20-item assessment matching web/src/client/items.ts
-const ALL_HIGH: Record<string, number> = {
-  ext2: 5, ext4: 5, ext5: 5, ext7: 5,
-  agr4: 5, agr5: 5, agr7: 5, agr9: 5,
-  csn1: 5, csn4: 5, csn5: 5, csn6: 5,
-  est1: 5, est6: 5, est7: 5, est8: 5,
-  opn1: 5, opn2: 5, opn5: 5, opn10: 5,
-};
-
-const ALL_LOW: Record<string, number> = Object.fromEntries(
-  Object.keys(ALL_HIGH).map((k) => [k, 1])
-);
-
-const MIXED: Record<string, number> = {
-  ext2: 4, ext4: 2, ext5: 4, ext7: 5,
-  agr4: 5, agr5: 1, agr7: 2, agr9: 4,
-  csn1: 3, csn4: 3, csn5: 3, csn6: 3,
-  est1: 2, est6: 4, est7: 3, est8: 2,
-  opn1: 5, opn2: 1, opn5: 4, opn10: 5,
-};
+const ALL_HIGH = Object.fromEntries(ITEMS.map(({id}) => [id, 5]));
+const ALL_LOW = Object.fromEntries(ITEMS.map(({id}) => [id, 1]));
+const MIXED = Object.fromEntries(ITEMS.map(({id}, i) => [id, 1 + i % 5]));
 
 let predictor: IPIPBFFMPredictor;
 
@@ -96,23 +81,16 @@ describe.skipIf(!HAS_MODEL)("Web scoring pipeline", () => {
 
   // Directional behavior reflects the REAL model's learned structure; skip
   // against the synthetic golden fixture (which has no meaningful direction).
-  it.skipIf(IS_FIXTURE)("extreme high responses produce high percentiles for non-reverse-dominant domains", async () => {
-    // All 5s after reverse scoring: forward items stay 5, reverse items become 1
-    // For domains with mostly forward items (opn), median should be high
-    const scored = reverseScore(ALL_HIGH);
-    const result = await predictor.predict(scored);
-    // OPN has 3 forward items (opn1, opn5, opn10) and 1 reverse (opn2)
-    // After reverse: opn1=5, opn2=4(6-5=1 wait no, opn2 is reverse so 6-5=1), opn5=5, opn10=5
-    // This means mostly high values -> high percentile for opn
-    expect(result.opn.percentile.q50).toBeGreaterThan(50);
-  });
-
-  it.skipIf(IS_FIXTURE)("extreme low responses produce low percentiles for non-reverse-dominant domains", async () => {
-    const scored = reverseScore(ALL_LOW);
-    const result = await predictor.predict(scored);
-    // All 1s: forward items stay 1, reverse items become 5
-    // OPN: opn1=1, opn2=5(6-1), opn5=1, opn10=1 -> mostly low -> low percentile
-    expect(result.opn.percentile.q50).toBeLessThan(50);
+  it.skipIf(IS_FIXTURE)("correctly keyed extremes move every trait in the expected direction", async () => {
+    for (const high of [false, true]) {
+      const responses = Object.fromEntries(ITEMS.map(item =>
+        [item.id, high !== item.isReverseKeyed ? 5 : 1]));
+      const result = await predictor.predict(reverseScore(responses));
+      for (const domain of DOMAINS) {
+        if (high) expect(result[domain].percentile.q50).toBeGreaterThan(50);
+        else expect(result[domain].percentile.q50).toBeLessThan(50);
+      }
+    }
   });
 
   it("results contain all five domains", async () => {

@@ -22,6 +22,11 @@ export function HomePage() {
   return (
     <div className="min-h-[70vh] flex flex-col items-center justify-center gap-10 px-4 py-12">
       {ctas}
+      <p className="max-w-prose text-xl text-text-muted">
+        Answer the 20 Mini-IPIP questions. XGBoost estimates the scores you
+        would have received on the full 50-item questionnaire. Each range
+        describes uncertainty about one score from the omitted questions.
+      </p>
       <div className="max-w-prose space-y-5 text-xl leading-9 text-text-muted text-left">
         <h2 className="text-text text-3xl">History of the Big Five</h2>
         <p>

@@ -234,12 +234,15 @@ def main() -> int:
     )
 
     # canonical_items.json: shared source of truth for the canonical-20 tests.
-    canonical = _canonical_20()
+    ranked = _canonical_20()
+    mapping = json.loads((PACKAGE_ROOT / "artifacts/mini_ipip_mapping.json").read_text())
+    canonical = [item["id"] for item in mapping["items"]]
     (FIXTURE_DIR / "canonical_items.json").write_text(
         json.dumps(
             {
-                "domain_balanced_20": canonical,
-                "reverse_keyed": {iid: _is_reverse_keyed(iid) for iid in canonical},
+                "domain_balanced_20": ranked,
+                "mini_ipip_20": canonical,
+                "reverse_keyed": {iid: _is_reverse_keyed(iid) for iid in dict.fromkeys(ranked + canonical)},
             },
             indent=2,
         )

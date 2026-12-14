@@ -1,3 +1,4 @@
+import { ITEMS } from "../client/items";
 /**
  * End-to-end integration test for the Hono server: drives the real
  * /api/predict and /api/health request→response path against the committed
@@ -26,13 +27,7 @@ const DOMAINS = ["ext", "agr", "csn", "est", "opn"] as const;
 
 // Canonical deployed 20-item form (forward-keyed neutral answers are fine here —
 // this asserts the request path/shape, not learned model semantics).
-const RESPONSES: Record<string, number> = {
-  ext2: 3, ext4: 3, ext5: 3, ext7: 3,
-  agr4: 3, agr5: 3, agr7: 3, agr9: 3,
-  csn1: 3, csn4: 3, csn5: 3, csn6: 3,
-  est1: 3, est6: 3, est7: 3, est8: 3,
-  opn1: 3, opn2: 3, opn5: 3, opn10: 3,
-};
+const RESPONSES = Object.fromEntries(ITEMS.map(item => [item.id, 3]));
 
 describe.skipIf(!HAS_MODEL)("Hono API integration", () => {
   let app: { request: (input: string, init?: RequestInit) => Response | Promise<Response> };
