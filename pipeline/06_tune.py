@@ -205,6 +205,7 @@ def _apply_sparsity_for_tuning(
         item_info,
         balanced=sparsity_cfg.get("balanced", True),
         focused=sparsity_cfg.get("focused", False),
+        probabilities=sparsity_cfg.get("bucket_probs"),
         mini_ipip_items=mini_ipip_items,
         include_mini_ipip=sparsity_cfg.get("include_mini_ipip", True),
         include_imbalanced=sparsity_cfg.get("include_imbalanced", False),
@@ -307,6 +308,14 @@ def _run_optuna_tuning(
     else:
         X_train_tune = X_train
         y_train_tune = y_train
+
+    if "compact" in config:
+        from lib.compact_search import search
+
+        return search(
+            X_train_tune, y_train_tune, X_val, y_val, y_val_pct, config, item_info,
+            mini_ipip_items, n_trials, _apply_sparsity_for_tuning, _create_xgb_model
+        )
 
     # Pre-compute sparsity masks to avoid recomputing each trial
     n_cached_masks = 5

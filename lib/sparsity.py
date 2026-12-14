@@ -378,6 +378,7 @@ def apply_focused_sparsity(
     include_mini_ipip: bool = True,
     include_imbalanced: bool = False,
     rng: np.random.Generator | None = None,
+    probabilities: list[float] | None = None,
 ) -> pd.DataFrame:
     """
     Apply Phase 11a focused sparsity distribution.
@@ -437,6 +438,13 @@ def apply_focused_sparsity(
         else:
             bucket_probs = np.array([50.0 / 90, 0.0, 25.0 / 90, 15.0 / 90])
         n_buckets = 4
+
+    if probabilities is not None:
+        if not (has_mini_ipip and include_imbalanced and len(probabilities) == 5):
+            raise ValueError("Custom mixture requires all five buckets")
+        bucket_probs = np.asarray(probabilities, dtype=float)
+        if (bucket_probs < 0).any() or not np.isclose(bucket_probs.sum(), 1):
+            raise ValueError("Invalid focused sparsity probabilities")
 
     # Assign each row to a bucket
     bucket_assignments = rng.choice(n_buckets, size=n_rows, p=bucket_probs)
@@ -590,6 +598,7 @@ def apply_sparsity_single(
     min_total_items: int = 20,
     max_total_items: int = 40,
     rng: np.random.Generator | None = None,
+    probabilities: list[float] | None = None,
 ) -> pd.DataFrame:
     """
     Dispatch wrapper: apply the appropriate sparsity method to X.
@@ -618,6 +627,7 @@ def apply_sparsity_single(
             X, item_info,
             mini_ipip_items=mini_ipip_items,
             include_mini_ipip=include_mini_ipip,
+            probabilities=probabilities,
             include_imbalanced=include_imbalanced,
             rng=rng,
         )

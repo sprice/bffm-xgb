@@ -1,0 +1,36 @@
+# Single reference fit. Historical configs remain reproducible.
+name: reference
+description: Mini-IPIP compact XGBoost
+output_dir: models/reference
+sparsity:
+  enabled: true
+  focused: true
+  include_mini_ipip: true
+  include_imbalanced: true
+  n_augmentation_passes: 3
+  bucket_probs: [0.30, 0.25, 0.20, 0.15, 0.10]
+hyperparameters:
+  lock_policy: strict_data_hash
+training:
+  cv_folds: 3
+validation:
+  min_pearson_r: 0.90
+  min_coverage_90: 0.91
+  per_domain: {min_pearson_r: 0.90, min_coverage_90: 0.90}
+  sparse_20:
+    enabled: true
+    min_pearson_r: 0.90
+    min_coverage_90: 0.88
+    per_domain: {min_pearson_r: 0.85, min_coverage_90: 0.87}
+compact:
+  max_bytes: 30000000
+  trials: 200
+  finalists: 5
+  tolerance_r: 0.001
+  tolerance_mae: 0.10
+  min_r: 0.915
+  max_mae: 8.80
+  min_random_r: 0.908
+  max_domain_loss: 0.005
+  coverage: [0.89, 0.91]
+  max_width: 36.7

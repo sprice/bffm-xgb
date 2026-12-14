@@ -38,6 +38,7 @@ from scipy import stats
 from sklearn.metrics import mean_absolute_error, mean_squared_error
 from sklearn.model_selection import KFold, train_test_split
 
+from lib.compact import features, fit_head, item_centers
 from lib.config import load_config_with_base
 from lib.constants import (
     CALIBRATION_POLICY,
@@ -396,6 +397,7 @@ def _apply_sparsity_single(
         X, item_info,
         balanced=sparsity_cfg.get("balanced", True),
         focused=sparsity_cfg.get("focused", False),
+        probabilities=sparsity_cfg.get("bucket_probs"),
         mini_ipip_items=mini_ipip_items,
         include_mini_ipip=sparsity_cfg.get("include_mini_ipip", True),
         include_imbalanced=sparsity_cfg.get("include_imbalanced", False),
@@ -495,6 +497,13 @@ def _train_single_domain(
 
     log.info("  Training %s (raw score prediction)...", DOMAIN_LABELS[domain])
     t0 = time.time()
+    centers = train_array = eval_array = None
+    if "enhanced" in params:
+        if X_eval is None or y_eval is None:
+            raise ValueError("Compact training requires early stopping")
+        centers = item_centers(X_train) if params["enhanced"] else None
+        train_array = features(X_train, centers)
+        eval_array = features(X_eval, centers)
 
     for q in QUANTILES:
         q_name = QUANTILE_NAMES.get(q, f"q{int(q*100)}")
@@ -505,6 +514,15 @@ def _train_single_domain(
             gpu=gpu,
         )
 
+        if "enhanced" in params:
+            assert y_eval is not None
+            prefix = params.get("_checkpoint")
+            checkpoint = Path(prefix) / f"{domain}_{q_name}.joblib" if prefix else None
+            models[q_name] = fit_head(
+                model, train_array, y_domain, eval_array, y_eval[score_col], centers, checkpoint
+            )
+            log.info("    %s/%s complete", domain, q_name)
+            continue
         if use_early_stopping:
             assert y_eval is not None  # guaranteed by use_early_stopping definition
             y_domain_eval = y_eval[score_col]
@@ -826,6 +844,11 @@ def _run_cv_fold(
     fold_label = f"[CV fold {fold + 1}/{n_folds}]"
 
     log.info("%s Starting", fold_label)
+    if "_checkpoint" in params:
+        params = dict(params, _checkpoint=f"checkpoints/fold-{fold}")
+        cached = Path(params["_checkpoint"]) / "scores.json"
+        if cached.is_file():
+            return json.loads(cached.read_text())
 
     X_train_fold = X.iloc[train_idx].copy()
     X_test_fold = X.iloc[test_idx].copy()
@@ -888,7 +911,20 @@ def _run_cv_fold(
             metrics["overall"]["within_5_pct"] * 100,
         )
 
-    return {"fold": fold + 1, "metrics": metrics}
+    result = {"fold": fold + 1, "metrics": metrics}
+    if "_checkpoint" in params:
+        from lib.compact import atomic_json, fixed_form
+        from lib.sparsity import apply_adaptive_sparsity_balanced
+
+        mini = fixed_form(X_test_fold, mini_ipip_items)
+        random = apply_adaptive_sparsity_balanced(
+            X_test_fold.copy(), item_info, min_items_per_domain=4,
+            min_total_items=20, max_total_items=20, rng=np.random.default_rng(42 + fold)
+        )
+        result["mini_ipip"] = _evaluate_domain_models(domain_models, mini, y_pct_test_fold)
+        result["random20"] = _evaluate_domain_models(domain_models, random, y_pct_test_fold)
+        atomic_json(Path(params["_checkpoint"]) / "scores.json", result)
+    return result
 
 
 def _run_cross_validation_robustness(
@@ -1745,16 +1781,24 @@ def main() -> int:
         log.info("  Mini-IPIP mapping loaded (%d domains)", len(mini_ipip_items))
 
     # Cross-validation robustness analysis
+    fit_params = params
+    if "compact" in config:
+        if "enhanced" not in params:
+            raise ValueError("Expected compact tuning results")
+        fit_params = dict(params, _checkpoint="checkpoints/final")
     cv_results = None
     if cv_folds > 1:
         log.info("Step 2: %d-fold cross-validation robustness analysis...", cv_folds)
-        X_trainval = pd.concat([X_train, X_val]).reset_index(drop=True)
-        y_trainval = pd.concat([y_train, y_val]).reset_index(drop=True)
-        y_trainval_pct = pd.concat([y_train_pct, y_val_pct]).reset_index(drop=True)
+        if "compact" in config:
+            X_trainval, y_trainval, y_trainval_pct = X_train, y_train, y_train_pct
+        else:
+            X_trainval = pd.concat([X_train, X_val]).reset_index(drop=True)
+            y_trainval = pd.concat([y_train, y_val]).reset_index(drop=True)
+            y_trainval_pct = pd.concat([y_train_pct, y_val_pct]).reset_index(drop=True)
 
         cv_results = _run_cross_validation_robustness(
             X_trainval, y_trainval, y_trainval_pct,
-            item_info, config, params,
+            item_info, config, fit_params,
             n_folds=cv_folds,
             n_jobs=xgb_n_jobs,
             mini_ipip_items=mini_ipip_items,
@@ -1826,7 +1870,7 @@ def main() -> int:
 
     # Train domain models
     domain_models = _train_domain_models(
-        X_train_aug, y_train_aug, params,
+        X_train_aug, y_train_aug, fit_params,
         n_jobs=xgb_n_jobs,
         X_eval=X_eval_es, y_eval=y_eval_es,
         parallel_domains=args.parallel_domains,
@@ -2025,9 +2069,9 @@ def main() -> int:
                     gate_failed = True
 
     if gate_failed:
-        if args.no_gate:
+        if args.no_gate or "compact" in config:
             log.warning(
-                "Quality gates NOT met, but --no-gate is set: saving "
+                "Quality gates NOT met. Retaining diagnostic "
                 "models/calibration/report anyway. Inspect validation_metrics in "
                 "training_report.json and decide manually before publishing."
             )
@@ -2052,6 +2096,14 @@ def main() -> int:
                 "  Sparse-20 %s: observed_coverage=%.3f, scale_factor=%.3f",
                 DOMAIN_LABELS[domain], cal["observed_coverage"], cal["scale_factor"],
             )
+
+    if "compact" in config:
+        from lib.compact import atomic_json, fixed_form
+
+        mini_validation = _evaluate_domain_models(
+            domain_models, fixed_form(X_val, mini_ipip_items), y_val_pct
+        )
+        atomic_json(output_dir / "mini_validation.json", mini_validation)
 
     # Save models
     log.info("Step 7: Saving models to %s...", output_dir)

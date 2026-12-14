@@ -144,6 +144,9 @@ def _patch_onnxmltools_xgb3() -> None:
     """
     import onnxmltools.convert.xgboost.common as _xgb_common
 
+    if getattr(_xgb_common.get_xgb_params, "__name__", "") == "_patched_get_xgb_params":
+        return
+
     _orig_get_xgb_params = _xgb_common.get_xgb_params
 
     def _patched_get_xgb_params(xgb_node):
@@ -190,10 +193,10 @@ def _patch_onnxmltools_xgb3() -> None:
 
     _orig_make_attribute = _onnx_helper.make_attribute
 
-    def _patched_make_attribute(key, value):
+    def _patched_make_attribute(key, value, *args, **kwargs):
         if isinstance(value, (list, tuple)) and value and isinstance(value[0], (bool, np.bool_)):
             value = [int(v) for v in value]
-        return _orig_make_attribute(key, value)
+        return _orig_make_attribute(key, value, *args, **kwargs)
 
     _onnx_helper.make_attribute = _patched_make_attribute
 
@@ -214,12 +217,21 @@ def convert_to_onnx(models: dict) -> dict[str, "onnx.ModelProto"]:
         )
         sys.exit(1)
 
+    from lib.compact import CompactRegressor, add_features_to_graph
+
     _patch_onnxmltools_xgb3()
 
     onnx_models = {}
     for key, model in models.items():
-        initial_type = [("input", FloatTensorType([None, N_FEATURES]))]
+        centers = None
+        if isinstance(model, CompactRegressor):
+            centers = model.centers
+            model = model.estimator
+        width = N_FEATURES + (20 if centers is not None else 0)
+        initial_type = [("input", FloatTensorType([None, width]))]
         onnx_model = onnxmltools.convert_xgboost(model, initial_types=initial_type)
+        if centers is not None:
+            add_features_to_graph(onnx_model, centers)
         onnx.checker.check_model(onnx_model)
         onnx_models[key] = onnx_model
         log.info("  Converted %s", key)
@@ -644,6 +656,16 @@ def generate_config(
 
     if hyperparameters:
         config["hyperparameters"] = hyperparameters
+        if "enhanced" in hyperparameters:
+            mapping = json.loads((PACKAGE_ROOT / "artifacts/mini_ipip_mapping.json").read_text())
+            config["model_name"] = "compact-xgboost"
+            config["model_display_name"] = "Mini-IPIP compact XGBoost"
+            config["primary_form"] = {
+                "name": "Mini-IPIP",
+                "items": [item["id"] for item in mapping["items"]],
+                "orientation": "Emotional Stability",
+                "validation": json.loads((models_dir / "mini_validation.json").read_text()),
+            }
 
     if calibration:
         config["calibration"] = calibration
@@ -1739,6 +1761,8 @@ def main() -> int:
     log.info("8. Generating README.md...")
     try:
         readme = generate_readme(config, artifacts_dir, models_dir, variant_name=variant_name)
+        if "primary_form" in config:
+            readme = "# Mini-IPIP compact XGBoost\n\nCandidate awaiting evaluation. See the study report before use.\n"
     except (FileNotFoundError, ValueError, json.JSONDecodeError) as e:
         log.error("README generation failed strict provenance checks: %s", e)
         return 1
