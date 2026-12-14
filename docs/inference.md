@@ -1,5 +1,7 @@
 # Inference Guide
 
+Pass the path to `reports/accepted` to either wrapper for the compact model. Supply the keyed Mini-IPIP answers using the IDs in `config.primary_form.items`. The web server does its own reverse scoring on raw answers. See the [compact run guide](compact.md). The remaining instructions and figures describe the earlier workflow.
+
 ## Overview
 
 The inference packages provide standalone Big Five personality prediction from IPIP-BFFM item responses. Each package loads pre-trained ONNX models exported by the pipeline and returns percentile scores with empirical 90% prediction intervals (raw quantile spreads, no post-hoc width adjustment). The intervals slightly under-cover the nominal 90% at the deployed 20-item operating point and over-cover at full 50 items by design; the [Calibration Note](#calibration-note) lists the empirical coverage at each regime.

@@ -1,5 +1,7 @@
 # Infrastructure Guide
 
+The compact runner works locally on a CPU and has no cloud dependencies beyond downloading data and packages. See the [compact run guide](compact.md). The remaining instructions and figures describe the earlier workflow.
+
 ## Overview
 
 The pipeline can run on three types of infrastructure:

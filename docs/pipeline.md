@@ -1,5 +1,9 @@
 # Pipeline Guide
 
+**For the compact study use `make all`.** Follow the [compact run guide](compact.md)
+for setup, resuming and results. The instructions below reproduce the historical
+multi-variant study and write to its original output paths.
+
 Full reproduction instructions for the BFFM-XGB training pipeline — from raw data through trained models, exported ONNX artifacts, and publication figures.
 
 ## Prerequisites
@@ -15,16 +19,16 @@ Full reproduction instructions for the BFFM-XGB training pipeline — from raw d
 make setup
 
 # Run the full pipeline (download -> load -> norms-check -> ... -> figures)
-make all
+make historical-all
 ```
 
 `make setup` runs `setup-python`, `setup-typescript`, and `setup-web` to install all three ecosystems. `setup-python` runs `uv sync`, which creates `.venv` and installs the locked dependencies from `pyproject.toml` + `uv.lock` (including the `dev` group: pytest, ruff, basedpyright).
 
-`make all` runs all local stages in order (through figure generation), including hyperparameter tuning, strict norm drift checks, cross-variant evaluation (`research-eval`), ONNX export via `export-all`, and research notes generation. You can also run individual stages (see [Pipeline Stages](#pipeline-stages) below).
+`make historical-all` runs all local stages in order (through figure generation), including hyperparameter tuning, strict norm drift checks, cross-variant evaluation (`research-eval`), ONNX export via `export-all`, and research notes generation. You can also run individual stages (see [Pipeline Stages](#pipeline-stages) below).
 
 ## Regenerating model-derived docs
 
-Every model-derived number in the docs and web app is **generated from artifacts**, never hand-typed — the model cards, `output/README.md`, `notes/NOTES.md`, the `<!-- BEGIN/END GENERATED -->` fences in `README.md`/`docs/*.md`, and `web/.../repo-facts.generated.ts` (imported by the web app). `make all` regenerates all of them at the end. After a *partial* re-run (or after pulling fresh artifacts, or editing a generator), refresh every surface from the current artifacts in one shot — **no retrain, no re-eval**:
+Every model-derived number in the docs and web app is **generated from artifacts**, never hand-typed — the model cards, `output/README.md`, `notes/NOTES.md`, the `<!-- BEGIN/END GENERATED -->` fences in `README.md`/`docs/*.md`, and `web/.../repo-facts.generated.ts` (imported by the web app). `make historical-all` regenerates all of them at the end. After a *partial* re-run (or after pulling fresh artifacts, or editing a generator), refresh every surface from the current artifacts in one shot — **no retrain, no re-eval**:
 
 ```bash
 make refresh-docs                   # reference + both ablations
@@ -148,11 +152,11 @@ The pipeline consists of 13 numbered scripts, executed in order. Each script is 
 | 12  | `12_generate_figures.py`     | `figures`                                                         | Generates publication figures from artifacts (efficiency curves, heatmaps, etc.)                                                        |
 | 13  | `13_upload_hf.py`            | `upload-hf`                                                       | Uploads exported model and model card to HuggingFace Hub (requires `HF_TOKEN`)                                                          |
 
-`make all` runs: download, load, norms, norms-check, prepare, correlations, tune, train, research-eval, export-all, notes, gen-docs, and figures. It excludes stage 13 (upload-hf). Evaluation stages (08-10) run via `research-eval`, which evaluates all three model variants in parallel by default and writes results to `artifacts/variants/<variant>/`.
+`make historical-all` runs: download, load, norms, norms-check, prepare, correlations, tune, train, research-eval, export-all, notes, gen-docs, and figures. It excludes stage 13 (upload-hf). Evaluation stages (08-10) run via `research-eval`, which evaluates all three model variants in parallel by default and writes results to `artifacts/variants/<variant>/`.
 
 ## Hyperparameter Tuning
 
-Tuning runs as part of `make all`. To re-tune independently:
+Tuning runs as part of `make historical-all`. To re-tune independently:
 
 ```bash
 # Run Optuna hyperparameter search (~2-4 hours)
@@ -371,4 +375,4 @@ The `artifacts/` directory contains global pipeline artifacts. Per-model evaluat
 
 These artifacts allow `12_generate_figures.py` to produce publication figures without retraining. They also serve as regression tests; the pipeline validates that newly trained models reproduce these numbers within tolerance.
 
-**Reproduction expectations.** `artifacts/research_summary.json` is the source of truth for the cited numbers. A full `make all` reproduces them only *up to* XGBoost thread-count nondeterminism — `tree_method=hist` accumulates gradients across threads in a non-associative order — so retrained metrics match within tolerance, not bit-for-bit. Bit-exact reproduction of the published `model.onnx` additionally requires matching the recorded `xgb_n_jobs` (see [Hyperparameter Tuning](#hyperparameter-tuning)).
+**Reproduction expectations.** `artifacts/research_summary.json` is the source of truth for the cited numbers. A full `make historical-all` reproduces them only *up to* XGBoost thread-count nondeterminism — `tree_method=hist` accumulates gradients across threads in a non-associative order — so retrained metrics match within tolerance, not bit-for-bit. Bit-exact reproduction of the published `model.onnx` additionally requires matching the recorded `xgb_n_jobs` (see [Hyperparameter Tuning](#hyperparameter-tuning)).

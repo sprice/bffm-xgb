@@ -4,14 +4,14 @@
 
 ## Local Development
 
-Requires Node 22+ and the model files in `output/reference/` (run `make export-reference` from the repo root if missing).
+Requires Node 22.12+ and an ONNX bundle. The client reads the [Mini-IPIP mapping](../artifacts/mini_ipip_mapping.json). For the [compact study](../docs/compact.md), run the commands below from `web/` after acceptance. To use the historical model, point MODEL_DIR to a populated `../output/reference/` instead.
 
 ```bash
 # Install dependencies
-npm install
+npm ci
 
 # Start dev server (Vite on :5173, Hono API on :7860)
-npm run dev
+MODEL_DIR="$PWD/../reports/accepted" npm run dev
 ```
 
 Vite proxies `/api/*` requests to the Hono server. Hot-reload works for both client and server code.
@@ -20,7 +20,7 @@ Or from the repo root:
 
 ```bash
 make web-setup   # npm ci
-make web-dev     # npm run dev
+MODEL_DIR="$PWD/reports/accepted" make web-dev
 ```
 
 ## Model Resolution

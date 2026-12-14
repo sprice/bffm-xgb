@@ -23,7 +23,10 @@ This project's Python is managed entirely by [uv](https://docs.astral.sh/uv/).
 
 ```bash
 make setup       # uv sync + TypeScript + web deps
-make all         # full pipeline (download → figures)
+make all         # one isolated compact Mini-IPIP study (docs/compact.md)
+make status      # inspect latest compact run
+make resume      # recover an interrupted compact run
+make historical-all  # earlier multi-variant pipeline
 make ci          # run every CI check in one shot (lint, typecheck, check-docs, provenance, py + 3.11 floor, ts, web)
 make test        # lib + inference + web tests
 make lint        # ruff check (kept at zero findings)

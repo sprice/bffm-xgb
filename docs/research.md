@@ -1,5 +1,7 @@
 # Research Notes
 
+The new study asks the Mini-IPIP questions and compares multiple scoring methods on identical answers. See the [compact run guide](compact.md). The remaining instructions and figures describe the earlier workflow.
+
 Technical details on model architecture, sparsity augmentation, norms, data, and limitations.
 
 ## Model Architecture

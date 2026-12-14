@@ -1,6 +1,21 @@
 # BFFM-XGB: machine learning for shorter Big Five assessments
 
-Open-source pipeline for training XGBoost quantile regression models that predict Big Five personality scores from partial questionnaire responses. Trained on 422k of [~603k respondents](https://openpsychometrics.org/_rawdata) (a seed-locked 70/15/15 split) from the [IPIP-BFFM](https://ipip.ori.org/newBigFive5broadKey.htm) dataset with sparsity augmentation, the 15 exported ONNX models (5 domains x 3 quantiles) produce percentile scores with empirical 90% prediction intervals from as few as 20 items (validated to ~90% coverage at the 20-item operating point; no post-hoc width adjustment is applied).
+## Compact Mini-IPIP study
+
+Run **`make all`** on the `compact-xgboost` branch. See the
+[Mac setup and study design](docs/compact.md) for prerequisites and recovery.
+The study fits one XGBoost ensemble and checks whether its ONNX graph fits
+30 MB while retaining accuracy and useful prediction intervals. The assessment
+uses the [Mini-IPIP questions](https://ipip.ori.org/MiniIPIPKey.htm).
+`make status` shows progress. Use `make resume` after an interruption.
+
+Read `reports/latest/REPORT.md` and keep `reports/latest/research-evidence.zip`
+for review. A passing model appears in `reports/accepted/`. The figures and
+Hugging Face links below describe the earlier reference release.
+
+## Historical reference release
+
+Open-source pipeline for training XGBoost quantile regression models that predict Big Five personality scores from partial questionnaire responses. Trained on 422k of [~603k respondents](https://openpsychometrics.org/_rawdata) (a seed-locked 70/15/15 split) from the [IPIP-BFFM](https://ipip.ori.org/newBigFive5broadKey.htm) dataset with sparsity augmentation, the 15 predictors inside the exported ONNX file (5 domains x 3 quantiles) produce percentile scores with empirical 90% prediction intervals from as few as 20 items (validated to ~90% coverage at the 20-item operating point; no post-hoc width adjustment is applied).
 
 **What's here:**
 - **Models** — Pre-trained ONNX models, public domain, on [HuggingFace](https://huggingface.co/shawnprice/bffm-xgb)
@@ -71,7 +86,7 @@ Give it answers (1–5 scale, reverse-scored), get percentiles with 90% predicti
 
 ```bash
 make setup     # Python (uv sync), TypeScript, and web dependencies
-make all       # Full pipeline: download through figures
+make historical-all  # Reproduce the earlier multi-variant study
 make test      # All tests: lib, inference, and web
 make lint      # Lint (ruff)
 make typecheck # Static type check (basedpyright, standard mode)
