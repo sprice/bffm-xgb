@@ -153,6 +153,8 @@ All three assessments use the same reference group. The means and standard devia
 
 See the [training and evaluation code](https://github.com/sprice/bffm-xgb), [original research models](https://huggingface.co/shawnprice/bffm-xgb), [Mini-IPIP key](https://ipip.ori.org/MiniIPIPKey.htm) and [full questionnaire key](https://ipip.ori.org/newBigFive5broadKey.htm).
 
+The source revision for packaging, evaluating and publishing Imago v1.0.0 is [cf0bc44](https://github.com/sprice/bffm-xgb/tree/cf0bc44a56d33e3ec7fe46afc5241ff4e4510505).
+
 ## License and attribution
 
 The model, configuration and synthetic test vectors use CC0 1.0. The examples and documentation use the MIT license. See [NOTICES.md](NOTICES.md) and [LICENSE](LICENSE) for attribution, the dataset's separate terms and third-party notices.
