@@ -22,6 +22,8 @@ from scripts.imago_run import verify_outputs
 
 SOURCE = Path("output/reference")
 BUILD_INPUTS = (
+    "Makefile",
+    "scripts/publish_imago.py",
     "scripts/imago_release.py",
     "scripts/imago_verify.py",
     "scripts/imago_run.py",

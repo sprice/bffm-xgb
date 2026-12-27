@@ -31,6 +31,16 @@ For a new training study, use `make all-imago`, `make status-imago` and `make re
 
 ## Reuse an earlier study
 
+The [original Imago training snapshot](https://github.com/sprice/bffm-xgb/tree/imago-training-20261214-121352-3b0cb5)
+preserves the 160 inputs from run `20261214-121352-3b0cb5` and its separate norms lock.
+The study recorded Git HEAD `c6ff14e`, but 17 frozen inputs differed from that commit.
+Use the snapshot's checksum instructions to verify the exact training files. Its
+historical Compact names and Make targets apply only to that snapshot. The release
+tag identifies the later evaluation and packaging code. The model card links to
+the training snapshot only when the study's input manifest matches its SHA-256.
+The archive excludes respondent data and trained weights. A fresh training run
+may produce different results.
+
 The training store stays in `.compact/` so existing run IDs and the `reports/accepted` link keep working.
 A study completed before the Imago rename retains its original labels and hashes.
 Packaging reads that study directly. It leaves all historical files intact and creates
@@ -82,6 +92,7 @@ source link. For example, candidate 1 of version 1.0.0 links to `imago-v1.0.0-rc
 For each new review snapshot, increment the candidate number, rebuild, verify and preview.
 Commit the reviewed sources and push the matching annotated tag on that commit.
 Keep earlier candidate tags intact. Stop at the offline preview during review.
+The publisher rejects candidates before reading Hugging Face credentials.
 
 ## Publish only when ready
 
@@ -90,8 +101,10 @@ preview with the same run and model version. Check the file hashes against the c
 For a change limited to removing the candidate label and updating the source link, only
 `README.md` should differ. Commit and push the final sources and matching annotated tag
 (for example, `imago-v1.0.0`). Confirm the card's GitHub link opens the reviewed commit
-before uploading. The candidate label is informational. The upload command writes to
-the public repository.
+before uploading. Run the publisher from that commit with no staged or unstaged
+changes to tracked files. It checks the final card link and anonymously resolves
+the exact final tag through the GitHub API. A missing, unreachable or mismatched tag
+stops the upload. The upload command writes to the public repository.
 
 Review the preview, measured performance and license notices. The project uses CC0 for the model artifacts and MIT for example code and documentation. The original OSPP dataset is excluded. Its research-use statement is separate from our license. Confirm any commercial deployment claims independently.
 

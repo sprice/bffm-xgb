@@ -17,8 +17,9 @@ norms and scoring examples for Python and TypeScript.
 
 See [training Imago on a Mac](docs/imago.md) for setup and study design.
 The latest study report is in `reports/latest/REPORT.md`. Packaging uses the
-last passing study in `reports/accepted/`. Publication requires an explicit
-[upload command](docs/imago-release.md#publish-only-when-ready).
+last passing study in `reports/accepted/`. [Release candidates](docs/imago-release.md#review-a-release-candidate)
+can be previewed offline. Publication requires a matching public final tag and an
+explicit [upload command](docs/imago-release.md#publish-only-when-ready).
 
 Plain `make all` continues to train the three research variants, `reference`,
 `ablation_none` and `ablation_focused`. Imago has its own training and release commands.

@@ -11,7 +11,15 @@ import numpy as np
 from lib.constants import DOMAIN_DISPLAY_LABELS, DOMAINS, ITEM_COLUMNS, ITEM_TEXTS, REVERSE_KEYED
 from lib.imago import sha
 from lib.imago_adaptive import BUDGET, CAPS, allocate, gains_for
-from lib.imago_identity import DEVELOPER, DISPLAY_NAME, MODEL_ID, RELEASE_CANDIDATE, REPO, WEBSITE
+from lib.imago_identity import (
+    DEVELOPER,
+    DISPLAY_NAME,
+    MODEL_ID,
+    RELEASE_CANDIDATE,
+    REPO,
+    SOURCE_REPO,
+    WEBSITE,
+)
 from python.inference import IPIPBFFMPredictor
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -244,13 +252,22 @@ def render(template: str, sections: dict[str, str]):
     return template
 
 
-def model_card(config: dict, bank: dict, cases: list, checks: dict, size: int, train: int):
+def model_card(
+    config: dict, bank: dict, cases: list, checks: dict, size: int, train: int, *, training_inputs: str
+):
     version = config["version"]
     tag = f"imago-v{version}"
     title = f"Version {version}"
     if RELEASE_CANDIDATE is not None:
         tag += f"-rc.{RELEASE_CANDIDATE}"
         title += f" · Release candidate {RELEASE_CANDIDATE}"
+    source = f"[Evaluation and packaging code ({tag})](https://github.com/{SOURCE_REPO}/tree/{tag})"
+    # Only link an archived study when the frozen input manifest matches it.
+    if training_inputs == "6e8080885e4f87fc6f0dc91409c89ab08ad56c6a8b8c6a017f93077373aaa064":
+        source += (
+            " · [Original training source and checksums]"
+            f"(https://github.com/{SOURCE_REPO}/tree/imago-training-20261214-121352-3b0cb5)"
+        )
     metrics = checks["metrics"]
     full = metrics["full"]
     models = (
@@ -333,7 +350,7 @@ def model_card(config: dict, bank: dict, cases: list, checks: dict, size: int, t
                 f"**A Big Five personality model by [{config['developer']}]({config['website']}).**"
             ),
             release_facts=f"**{title}** · {size / 1e6:.2f} MB model · {train:,} training respondents · English · CPU inference",
-            source=f"[Training, evaluation and packaging code ({tag})](https://github.com/sprice/bffm-xgb/tree/{tag})",
+            source=source,
             download=(
                 f"Download [{REPO}](https://huggingface.co/{REPO}) into a fresh folder and "
                 "open a terminal there. Install dependencies for one of the two examples. "
@@ -402,6 +419,7 @@ def documents(run: Path, version: str, model: Path, checks: dict) -> dict[str, b
             checks,
             model.stat().st_size,
             source["provenance"]["n_train_original"],
+            training_inputs=sha(run / "inputs.json"),
         ),
     }
     return {name: value.encode() for name, value in files.items()}

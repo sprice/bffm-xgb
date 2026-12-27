@@ -1,6 +1,7 @@
 """Offline checks for graph packing, publication boundaries and standalone scoring."""
 
 import importlib
+import io
 import json
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -62,7 +63,12 @@ def test_card_distinguishes_point_error_and_interval_coverage(monkeypatch, candi
         website="https://superfive.co",
         version="1.2.3",
     )
-    card = model_card(config, {"forms": {}}, [{"expected": {}}], checks, 500, 1000)
+    digest = "6e8080885e4f87fc6f0dc91409c89ab08ad56c6a8b8c6a017f93077373aaa064"
+    card = model_card(
+        config, {"forms": {}}, [{"expected": {}}], checks, 500, 1000,
+        training_inputs=digest if candidate else "other",
+    )
+    assert ("imago-training-20261214-121352-3b0cb5" in card) == (candidate is not None)
     tag = "imago-v1.2.3-rc.2" if candidate else "imago-v1.2.3"
     assert f"https://github.com/sprice/bffm-xgb/tree/{tag})" in card
     assert ("Release candidate 2" in card) == (candidate is not None)
@@ -227,8 +233,70 @@ def test_whitelist_and_stale_template(tmp_path):
             render(draft, {"thing": "OK"})
 
 
+def test_candidate_rejected_before_authentication_or_network(monkeypatch):
+    monkeypatch.setattr(publisher, "RELEASE_CANDIDATE", 2)
+    token = Mock()
+    api = Mock()
+    monkeypatch.setattr(publisher, "get_token", token)
+    with pytest.raises(ValueError, match="release candidate"):
+        publisher.main()
+    with pytest.raises(ValueError, match="release candidate"):
+        publisher.publish(api, {})
+    token.assert_not_called()
+    assert not api.mock_calls
+
+
 @pytest.fixture
-def publication(tmp_path):
+def final_checkout(monkeypatch):
+    monkeypatch.setattr(publisher, "RELEASE_CANDIDATE", None)
+    git = Mock(side_effect=["a" * 40 + "\n", b""])
+    remote = Mock(return_value=io.BytesIO(json.dumps({"sha": "a" * 40}).encode()))
+    monkeypatch.setattr(publisher, "subprocess", SimpleNamespace(check_output=git))
+    monkeypatch.setattr(publisher, "urlopen", remote)
+    return git, remote
+
+
+FINAL_CARD = b"[Source](https://github.com/sprice/bffm-xgb/tree/imago-v1.0.0)"
+
+
+def test_final_source_resolves_exact_github_tag(final_checkout):
+    _, remote = final_checkout
+    publisher.check_final_source("1.0.0", FINAL_CARD)
+    remote.assert_called_once_with(
+        "https://api.github.com/repos/sprice/bffm-xgb/commits/refs/tags/imago-v1.0.0", timeout=15
+    )
+
+
+@pytest.mark.parametrize("problem", ["missing", "wrong", "dirty", "candidate", "stale"])
+def test_upload_stops_before_hub_on_source_mismatch(final_checkout, problem):
+    git, remote = final_checkout
+    files = dict.fromkeys(FILES, b"test")
+    files["config.json"] = b'{"model_name":"imago","version":"1.0.0"}'
+    files["README.md"] = FINAL_CARD
+    if problem == "missing":
+        remote.side_effect = OSError("404")
+    elif problem == "wrong":
+        remote.return_value = io.BytesIO(b'{"sha":"other"}')
+    elif problem == "dirty":
+        git.side_effect = ["a" * 40, b"scripts/publish_imago.py"]
+    elif problem == "candidate":
+        files["README.md"] = b"Release candidate 2\n" + FINAL_CARD
+    else:
+        files["README.md"] = FINAL_CARD.replace(b"1.0.0", b"1.0.0-rc.2")
+    api = Mock()
+    with pytest.raises(ValueError, match="GitHub tag|tracked changes|final model card"):
+        publisher.publish(api, files)
+    assert not api.mock_calls
+
+
+@pytest.fixture
+def final_release(monkeypatch):
+    monkeypatch.setattr(publisher, "RELEASE_CANDIDATE", None)
+    monkeypatch.setattr(publisher, "check_final_source", Mock())
+
+
+@pytest.fixture
+def publication(tmp_path, final_release):
     files = dict.fromkeys(FILES, b"test")
     files["config.json"] = json.dumps(dict(model_name="imago", version="1.0.0")).encode()
     api = Mock()
@@ -328,7 +396,7 @@ def test_retry_checks_anonymous_download_without_another_commit(publication, tmp
     api.create_commit.assert_called_once()
 
 
-def test_personal_repo_is_never_a_publish_target(monkeypatch):
+def test_personal_repo_is_never_a_publish_target(monkeypatch, final_release):
     api = Mock()
     files = dict.fromkeys(FILES, b"test")
     files["config.json"] = b'{"model_name":"imago","version":"1.0.0"}'
@@ -343,7 +411,7 @@ def test_personal_repo_is_never_a_publish_target(monkeypatch):
     assert not api.mock_calls
 
 
-def test_no_token_no_network(monkeypatch):
+def test_no_token_no_network(monkeypatch, final_release):
     monkeypatch.setattr(publisher, "get_token", lambda: None)
     api = Mock()
     monkeypatch.setattr(publisher, "HfApi", api)
@@ -449,7 +517,7 @@ def test_research_uploader_cannot_reset_imago(tmp_path, monkeypatch, args):
     api.assert_not_called()
 
 
-def test_no_publication_when_local_verification_fails(tmp_path, monkeypatch):
+def test_no_publication_when_local_verification_fails(tmp_path, monkeypatch, final_release):
     monkeypatch.setattr(publisher, "get_token", lambda: "synthetic")
     monkeypatch.setattr(publisher, "inputs", lambda: (tmp_path, "1.0.0", tmp_path, tmp_path))
     monkeypatch.setattr(publisher, "verify", Mock(side_effect=ValueError("modified file")))

@@ -1,18 +1,48 @@
 """Explicit publication of the verified Imago bundle to its dedicated model repo."""
 
 import json
+import re
+import subprocess
 import sys
 from pathlib import Path
+from urllib.request import urlopen
 
 from huggingface_hub import CommitOperationAdd, HfApi, get_token
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from lib.imago_identity import MODEL_ID, REPO
-from lib.imago_release import FILES
+from lib.imago_identity import MODEL_ID, RELEASE_CANDIDATE, REPO, SOURCE_REPO
+from lib.imago_release import FILES, ROOT
 from scripts.imago_release import inputs, verify
 
 
+def require_final():
+    if RELEASE_CANDIDATE is not None:
+        raise ValueError("Cannot publish an Imago release candidate. Use make preview-hf-imago.")
+
+
+def check_final_source(version: str, card: bytes):
+    if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", version):
+        raise ValueError("Expected a numeric Imago version")
+    tag = f"imago-v{version}"
+    link = f"(https://github.com/{SOURCE_REPO}/tree/{tag})"
+    if link.encode() not in card or b"Release candidate" in card:
+        raise ValueError(f"Expected a final model card linking to {tag}")
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    if subprocess.check_output(["git", "diff", "--name-only", head, "--"], cwd=ROOT):
+        raise ValueError("Commit or set aside tracked changes before publishing Imago")
+    # Resolve the exact public tag, including annotated tags, without local Git credentials.
+    url = f"https://api.github.com/repos/{SOURCE_REPO}/commits/refs/tags/{tag}"
+    try:
+        with urlopen(url, timeout=15) as response:
+            commit = json.load(response)["sha"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ValueError(f"Cannot verify the public GitHub tag {tag}: {exc}") from exc
+    if commit != head:
+        raise ValueError(f"Public GitHub tag {tag} must point to the checked-out commit {head}")
+
+
 def publish(api: HfApi, files: dict[str, bytes]) -> str:
+    require_final()
     # The destination and the allowlist are independent of the research uploader.
     if REPO != "slowworks/imago" or set(files) != set(FILES):
         raise ValueError("Unexpected Imago destination or upload contents")
@@ -20,6 +50,7 @@ def publish(api: HfApi, files: dict[str, bytes]) -> str:
     if config["model_name"] != MODEL_ID:
         raise ValueError("Expected an Imago release")
     version = config["version"]
+    check_final_source(version, files["README.md"])
 
     def public_revision(revision: str | None = None) -> str:
         info = api.model_info(REPO, revision=revision, token=False)
@@ -87,6 +118,7 @@ def publish(api: HfApi, files: dict[str, bytes]) -> str:
 
 
 def main():
+    require_final()
     token = get_token()
     if not token:
         raise SystemExit("Authenticate with hf auth login or set HF_TOKEN before publication.")
@@ -98,4 +130,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (ValueError, subprocess.CalledProcessError) as exc:
+        raise SystemExit(f"Imago publication stopped: {exc}") from None
