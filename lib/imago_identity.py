@@ -7,6 +7,8 @@ WEBSITE = "https://superfive.co"
 REPO = f"slowworks/{MODEL_ID}"
 LEGACY_REPO = "shawnprice/imago"
 DEFAULT_VERSION = "1.0.0"
+# Keep the numeric model version stable during review. Set to None for the final tag.
+RELEASE_CANDIDATE: int | None = 1
 
 # Both standalone folder names can exist during migration.
 STANDALONE_DIRS = frozenset({MODEL_ID, "compact"})

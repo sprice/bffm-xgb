@@ -74,7 +74,24 @@ The distributed examples accept **original** integer answers keyed by item ID. T
 
 To edit the card, change [the Markdown template](../templates/imago/README.md). Empty named sections are filled by [the release generator](../lib/imago_release.py). Change [the notices](../templates/imago/NOTICES.md) and [the example sources](../examples/imago/) in the repository. The TypeScript CDF implementation and its license notice are inlined during packaging. Do not edit the generated files.
 
+## Review a release candidate
+
+Keep the numeric model version fixed during review. The `RELEASE_CANDIDATE` setting in
+[imago_identity.py](../lib/imago_identity.py) controls the model card heading and GitHub
+source link. For example, candidate 1 of version 1.0.0 links to `imago-v1.0.0-rc.1`.
+For each new review snapshot, increment the candidate number, rebuild, verify and preview.
+Commit the reviewed sources and push the matching annotated tag on that commit.
+Keep earlier candidate tags intact. Stop at the offline preview during review.
+
 ## Publish only when ready
+
+After approval, set `RELEASE_CANDIDATE` to `None` and repeat the build, verification and
+preview with the same run and model version. Check the file hashes against the candidate.
+For a change limited to removing the candidate label and updating the source link, only
+`README.md` should differ. Commit and push the final sources and matching annotated tag
+(for example, `imago-v1.0.0`). Confirm the card's GitHub link opens the reviewed commit
+before uploading. The candidate label is informational. The upload command writes to
+the public repository.
 
 Review the preview, measured performance and license notices. The project uses CC0 for the model artifacts and MIT for example code and documentation. The original OSPP dataset is excluded. Its research-use statement is separate from our license. Confirm any commercial deployment claims independently.
 

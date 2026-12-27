@@ -18,7 +18,7 @@ tags:
 <!-- BEGIN:identity -->
 <!-- END:identity -->
 
-Imago estimates five personality traits from 20, 25 or 50 questionnaire responses. It runs locally in a single ONNX file. Scoring requires no network connection, so answers can stay on the device.
+Imago estimates scores on the 50-item IPIP Big-Five Factor Markers questionnaire from 20, 25 or 50 responses. The model runs locally in a single ONNX file. Scoring requires no network connection, so answers can stay on the device.
 
 <!-- BEGIN:release_facts -->
 <!-- END:release_facts -->
@@ -116,6 +116,8 @@ The bounds estimate where the full questionnaire score might fall. The model tar
 
 Mean absolute error is the average distance from the conventional score in percentile points. Smaller is better. With all 50 responses, you can calculate that score directly by averaging each trait's ten keyed answers and applying its percentile conversion. Imago learns an approximation of this formula.
 
+**Mini-IPIP baseline.** We averaged the four keyed answers per trait, scoring Emotional Stability in the direction of the 50-item questionnaire. For this comparison, we converted those averages to percentiles using a normal distribution fitted to each trait's four-item scores in Imago's training sample. Imago 20 uses the same questions and predicts the full questionnaire's percentiles.
+
 <!-- BEGIN:performance -->
 <!-- END:performance -->
 
@@ -151,9 +153,10 @@ Imago uses XGBoost to estimate three quantiles for each of the five trait scores
 
 All three assessments use the same reference group. The means and standard deviations in `config.json` come from full 50-item scores in the training split. Validation and test respondents were excluded from these calculations.
 
-See the [training and evaluation code](https://github.com/sprice/bffm-xgb), [original research models](https://huggingface.co/shawnprice/bffm-xgb), [Mini-IPIP key](https://ipip.ori.org/MiniIPIPKey.htm) and [full questionnaire key](https://ipip.ori.org/newBigFive5broadKey.htm).
+<!-- BEGIN:source -->
+<!-- END:source -->
 
-Browse the [Imago v1.0.0 source](https://github.com/sprice/bffm-xgb/tree/imago-v1.0.0). The exact implementation revision for packaging, evaluating and publishing v1.0.0 is [cf0bc44](https://github.com/sprice/bffm-xgb/tree/cf0bc44a56d33e3ec7fe46afc5241ff4e4510505).
+See also the [original research models](https://huggingface.co/shawnprice/bffm-xgb), [Mini-IPIP key](https://ipip.ori.org/MiniIPIPKey.htm) and [full questionnaire key](https://ipip.ori.org/newBigFive5broadKey.htm).
 
 ## License and attribution
 

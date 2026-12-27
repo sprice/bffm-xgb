@@ -2,8 +2,8 @@
 
 ## Imago by [Superfive](https://superfive.co)
 
-Imago estimates Big Five personality scores from the 20-question Mini-IPIP, Imago Adaptive 25
-or the 50-question IPIP Big-Five Factor Markers. One ONNX file scores all three.
+Imago estimates scores on the 50-item IPIP Big-Five Factor Markers questionnaire
+from the 20-item Mini-IPIP, Imago Adaptive 25 or all 50 responses. One ONNX file scores all three.
 The [standalone release](docs/imago-release.md) includes the questionnaires,
 norms and scoring examples for Python and TypeScript.
 

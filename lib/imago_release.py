@@ -11,7 +11,7 @@ import numpy as np
 from lib.constants import DOMAIN_DISPLAY_LABELS, DOMAINS, ITEM_COLUMNS, ITEM_TEXTS, REVERSE_KEYED
 from lib.imago import sha
 from lib.imago_adaptive import BUDGET, CAPS, allocate, gains_for
-from lib.imago_identity import DEVELOPER, DISPLAY_NAME, MODEL_ID, REPO, WEBSITE
+from lib.imago_identity import DEVELOPER, DISPLAY_NAME, MODEL_ID, RELEASE_CANDIDATE, REPO, WEBSITE
 from python.inference import IPIPBFFMPredictor
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -245,6 +245,12 @@ def render(template: str, sections: dict[str, str]):
 
 
 def model_card(config: dict, bank: dict, cases: list, checks: dict, size: int, train: int):
+    version = config["version"]
+    tag = f"imago-v{version}"
+    title = f"Version {version}"
+    if RELEASE_CANDIDATE is not None:
+        tag += f"-rc.{RELEASE_CANDIDATE}"
+        title += f" · Release candidate {RELEASE_CANDIDATE}"
     metrics = checks["metrics"]
     full = metrics["full"]
     models = (
@@ -255,12 +261,12 @@ def model_card(config: dict, bank: dict, cases: list, checks: dict, size: int, t
     )
     lines = [
         f"We compared predictions for {checks['rows']:,} held-out respondents with their conventionally scored 50-item percentiles. "
-        "Each person contributes five trait scores. We calculate errors and correlations across those scores before rounding for display.",
+        "We pooled each person's five trait scores across respondents to calculate mean absolute error, the percentage within 10 points and Pearson r before rounding for display.",
         "",
         "| Method | Mean absolute error (points) | Within 10 points | People with any error over 20 points | Pearson r |",
         "|---|---:|---:|---:|---:|",
     ]
-    for key, label in (("conventional", "Conventional Mini-IPIP"), *models):
+    for key, label in (("conventional", "Mini-IPIP baseline (training sample norms)"), *models):
         v = metrics[key]
         lines.append(
             f"| {label} | {v['mae']:.2f} | {v['within10']:.2%} | {checks['any_error_over_20'][key]:.2%} | {v['r']:.5f} |"
@@ -282,18 +288,33 @@ def model_card(config: dict, bank: dict, cases: list, checks: dict, size: int, t
         )
     lines += [
         "",
-        "Conventional Mini-IPIP averages four keyed responses per trait using short-form training norms. The fixed comparison adds the first ranked item for each trait. The adaptive assessment allocates five follow-ups with a maximum of "
-        + str(checks["adaptive"]["cap"])
-        + " per trait.",
+        "### What does adaptive selection add?",
         "",
-        "| Trait | Imago 20 error | Adaptive 25 error | Adaptive 25 interval coverage (unrounded) |",
-        "|---|---:|---:|---:|",
+        "Both 25-item forms use the same model and start with the same 20 items. Fixed 25 adds the first ranked question for each trait. "
+        f"Adaptive 25 allocates five follow-ups based on the initial answers, with a maximum of {checks['adaptive']['cap']} per trait. "
+        "It aims to reduce average error across all five traits. The table shows mean absolute error in percentile points.",
+        "",
+        "| Trait | Imago 20 error | Fixed 25 error | Adaptive 25 error | Adaptive 25 interval coverage (unrounded) |",
+        "|---|---:|---:|---:|---:|",
     ]
+    changes: dict[str, list[str]] = {"lower": [], "higher": []}
     for d, v in metrics["traits"].items():
+        fixed = metrics["fixed25_traits"][d]["mae"]
         adaptive = metrics["adaptive25_traits"][d]
+        label = DOMAIN_DISPLAY_LABELS[d]
         lines.append(
-            f"| {DOMAIN_DISPLAY_LABELS[d]} | {v['mae']:.2f} | {adaptive['mae']:.2f} | {adaptive['coverage']:.2%} |"
+            f"| {label} | {v['mae']:.2f} | {fixed:.2f} | {adaptive['mae']:.2f} | {adaptive['coverage']:.2%} |"
         )
+        # Only describe differences visible at the table's precision.
+        if round(adaptive["mae"], 2) != round(fixed, 2):
+            changes["lower" if adaptive["mae"] < fixed else "higher"].append(label)
+    comparisons = []
+    for direction, traits in changes.items():
+        if traits:
+            names = ", ".join(traits[:-1]) + " and " + traits[-1] if len(traits) > 1 else traits[0]
+            comparisons.append(f"{direction} error for {names}")
+    if comparisons:
+        lines += ["", "Compared with Fixed 25, Adaptive 25 had " + " but ".join(comparisons) + "."]
     sample = [
         "The first synthetic Mini-IPIP example gives the following percentiles.",
         "",
@@ -311,7 +332,8 @@ def model_card(config: dict, bank: dict, cases: list, checks: dict, size: int, t
                 f"# {config['model_display_name']}\n\n"
                 f"**A Big Five personality model by [{config['developer']}]({config['website']}).**"
             ),
-            release_facts=f"**Version {config['version']}** · {size / 1e6:.2f} MB model · {train:,} training respondents · English · CPU inference",
+            release_facts=f"**{title}** · {size / 1e6:.2f} MB model · {train:,} training respondents · English · CPU inference",
+            source=f"[Training, evaluation and packaging code ({tag})](https://github.com/sprice/bffm-xgb/tree/{tag})",
             download=(
                 f"Download [{REPO}](https://huggingface.co/{REPO}) into a fresh folder and "
                 "open a terminal there. Install dependencies for one of the two examples. "

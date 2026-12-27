@@ -33,14 +33,22 @@ def test_display_metrics_round_predictions_only():
     np.testing.assert_array_equal(q, original)
 
 
-def test_card_distinguishes_point_error_and_interval_coverage():
+@pytest.mark.parametrize("candidate", [None, 2])
+def test_card_distinguishes_point_error_and_interval_coverage(monkeypatch, candidate):
+    monkeypatch.setattr("lib.imago_release.RELEASE_CANDIDATE", candidate)
     forms = ("mini", "adaptive25", "fixed25", "full")
     metrics = {
         k: dict(mae=0.21, r=0.99, within10=1.0, coverage=0.91, width=1.2) for k in forms
     }
     metrics["full"]["within1"] = 0.9876
     metrics["conventional"] = dict(mae=9.0, r=0.9, within10=0.6)
-    metrics["traits"] = metrics["adaptive25_traits"] = {"ext": metrics["mini"]}
+    metrics["traits"] = {d: metrics["mini"] for d in ("ext", "agr", "est")}
+    metrics["fixed25_traits"] = {d: dict(mae=0.20) for d in metrics["traits"]}
+    metrics["adaptive25_traits"] = {
+        "ext": dict(mae=0.17, coverage=0.92),
+        "agr": dict(mae=0.23, coverage=0.89),
+        "est": dict(mae=0.201, coverage=0.90),
+    }
     checks = dict(
         metrics=metrics,
         rounded_metrics={k: dict(mae=0.22, coverage=0.89) for k in forms},
@@ -52,9 +60,17 @@ def test_card_distinguishes_point_error_and_interval_coverage():
         model_display_name="Imago",
         developer="Superfive",
         website="https://superfive.co",
-        version="1.0.0",
+        version="1.2.3",
     )
     card = model_card(config, {"forms": {}}, [{"expected": {}}], checks, 500, 1000)
+    tag = "imago-v1.2.3-rc.2" if candidate else "imago-v1.2.3"
+    assert f"https://github.com/sprice/bffm-xgb/tree/{tag})" in card
+    assert ("Release candidate 2" in card) == (candidate is not None)
+    assert "estimates scores on the 50-item IPIP Big-Five Factor Markers questionnaire" in card
+    assert "four-item scores in Imago's training sample" in card
+    assert "| Mini-IPIP baseline (training sample norms) | 9.00 |" in card
+    assert "| Extraversion | 0.21 | 0.20 | 0.17 | 92.00% |" in card
+    assert "lower error for Extraversion but higher error for Agreeableness." in card
     assert "98.76% of Imago estimates were within one percentile point" in card
     assert "| Imago Full 50 | 1.20 | 91.00% | 89.00% | 0.22 |" in card
     assert "unrounded conventional scores" in card
