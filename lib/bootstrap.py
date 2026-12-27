@@ -17,6 +17,14 @@ from typing import Any, TypedDict
 import numpy as np
 from scipy import stats
 
+from lib.parallelism import imago_workers, ordered_map
+
+
+def bootstrap_map(fn, indices: np.ndarray):
+    """Generate indices on the caller thread, parallelize only large NumPy reductions."""
+    workers = imago_workers() if indices.shape[1] >= 4096 else 1
+    return ordered_map(fn, indices, workers)
+
 
 def vectorized_pearsonr_bootstrap(
     y_true: np.ndarray,
@@ -41,12 +49,10 @@ def vectorized_pearsonr_bootstrap(
     n_obs = len(y_true)
     all_idx = rng.integers(0, n_obs, size=(n_bootstrap, n_obs))
 
-    boot_rs = np.empty(n_bootstrap)
-    for i in range(n_bootstrap):
-        idx = all_idx[i]
-        boot_rs[i] = stats.pearsonr(y_true[idx], y_pred[idx])[0]
+    def correlation(idx):
+        return stats.pearsonr(y_true[idx], y_pred[idx])[0]
 
-    return boot_rs
+    return np.fromiter(bootstrap_map(correlation, all_idx), dtype=float, count=n_bootstrap)
 
 
 def _generate_bootstrap_indices(
@@ -217,12 +223,12 @@ def bootstrap_metric_deltas(
 
     boot_deltas: dict[str, list[float]] = {k: [] for k in metric_keys}
 
-    for i in range(n_bootstrap):
-        idx = all_idx[i]
+    def paired_metrics(idx):
         ref_resampled = tuple(a[idx] for a in reference_arrays)
         cmp_resampled = tuple(a[idx] for a in comparison_arrays)
-        ref_metrics = metric_fn(*ref_resampled)
-        cmp_metrics = metric_fn(*cmp_resampled)
+        return metric_fn(*ref_resampled), metric_fn(*cmp_resampled)
+
+    for ref_metrics, cmp_metrics in bootstrap_map(paired_metrics, all_idx):
         for k in metric_keys:
             ref_val = ref_metrics.get(k, float("nan"))
             cmp_val = cmp_metrics.get(k, float("nan"))
@@ -314,44 +320,46 @@ def respondent_bootstrap_multi_domain(
     per_domain_boot_r: dict[str, list[float]] = {d: [] for d in valid_domains}
     per_domain_boot_raw_r: dict[str, list[float]] = {d: [] for d in raw_valid_domains}
 
-    for i in range(n_bootstrap):
-        idx = all_idx[i]
+    def replicate(idx):
+        def correlations(truth, prediction):
+            result = {}
+            for d, t in truth.items():
+                p = prediction[d]
+                if np.std(t) > 0 and np.std(p) > 0:
+                    r, _ = stats.pearsonr(t, p)
+                    result[d] = float(np.asarray(r))
+                else:
+                    result[d] = float("nan")
+            return result
 
-        # Overall percentile metrics
-        boot_true = np.concatenate([per_domain_data[d]["true"][idx] for d in valid_domains])
-        boot_pred = np.concatenate([per_domain_data[d]["pred"][idx] for d in valid_domains])
-        boot_lower = np.concatenate([per_domain_data[d]["lower"][idx] for d in valid_domains])
-        boot_upper = np.concatenate([per_domain_data[d]["upper"][idx] for d in valid_domains])
-        m = percentile_metric_fn(boot_true, boot_pred, boot_lower, boot_upper)
-        for k in pct_keys:
-            boot_overall[k].append(m[k])
+        def sample(key, domains):
+            return {d: per_domain_data[d][key][idx] for d in domains}
 
-        # Overall raw metrics
+        def pooled(arrays):
+            return np.concatenate(list(arrays.values()))
+
+        t, p = sample("true", valid_domains), sample("pred", valid_domains)
+        pct = percentile_metric_fn(
+            pooled(t), pooled(p),
+            pooled(sample("lower", valid_domains)), pooled(sample("upper", valid_domains)),
+        )
+        raw, raw_r = {}, {}
         if raw_valid_domains:
-            boot_raw_true = np.concatenate([per_domain_data[d]["raw_true"][idx] for d in raw_valid_domains])
-            boot_raw_pred = np.concatenate([per_domain_data[d]["raw_pred"][idx] for d in raw_valid_domains])
-            rm = raw_metric_fn(boot_raw_true, boot_raw_pred)
-            for k in raw_keys:
-                boot_overall[k].append(rm[k])
+            rt = sample("raw_true", raw_valid_domains)
+            rp = sample("raw_pred", raw_valid_domains)
+            raw = raw_metric_fn(pooled(rt), pooled(rp))
+            raw_r = correlations(rt, rp)
+        return pct, raw, correlations(t, p), raw_r
 
-        # Per-domain Pearson r
+    for pct, raw, pct_r, raw_r in bootstrap_map(replicate, all_idx):
+        for k in pct_keys:
+            boot_overall[k].append(pct[k])
+        for k in raw_keys:
+            boot_overall[k].append(raw[k])
         for d in valid_domains:
-            dt = per_domain_data[d]["true"][idx]
-            dp = per_domain_data[d]["pred"][idx]
-            if np.std(dt) > 0 and np.std(dp) > 0:
-                r_val, _ = stats.pearsonr(dt, dp)
-                per_domain_boot_r[d].append(float(r_val))
-            else:
-                per_domain_boot_r[d].append(float("nan"))
-
+            per_domain_boot_r[d].append(pct_r[d])
         for d in raw_valid_domains:
-            rt = per_domain_data[d]["raw_true"][idx]
-            rp = per_domain_data[d]["raw_pred"][idx]
-            if np.std(rt) > 0 and np.std(rp) > 0:
-                r_val, _ = stats.pearsonr(rt, rp)
-                per_domain_boot_raw_r[d].append(float(r_val))
-            else:
-                per_domain_boot_raw_r[d].append(float("nan"))
+            per_domain_boot_raw_r[d].append(raw_r[d])
 
     # Compute CIs
     overall_cis: dict[str, dict[str, float]] = {}

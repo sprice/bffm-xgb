@@ -4,9 +4,11 @@
 import hashlib
 import logging
 import os
+import shutil
 import sys
 import zipfile
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.request import urlretrieve
 
 # Add package root to path for lib imports
@@ -105,7 +107,20 @@ def _safe_extract_all(zip_path: Path, dest_dir: Path) -> None:
             member_path = (dest_dir / member.filename).resolve()
             if os.path.commonpath([str(dest_root), str(member_path)]) != str(dest_root):
                 raise ValueError(f"Unsafe ZIP member path detected: {member.filename!r}")
-        zf.extractall(dest_dir)
+        # An interrupted extraction must leave the final CSV absent so that
+        # a retry extracts it again from the verified archive.
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=dest_dir) as staging:
+            for member in zf.infolist():
+                path = dest_dir / member.filename
+                if member.is_dir():
+                    path.mkdir(parents=True, exist_ok=True)
+                    continue
+                path.parent.mkdir(parents=True, exist_ok=True)
+                staged = Path(staging) / "member"
+                with zf.open(member) as src, staged.open("wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                staged.replace(path)
 
 
 def main() -> int:
@@ -141,21 +156,19 @@ def main() -> int:
 
     RAW_DIR.mkdir(parents=True, exist_ok=True)
 
-    # Download ZIP if not present
-    if not ZIP_PATH.exists():
-        log.info("Downloading to %s ...", ZIP_PATH)
-        urlretrieve(URL, ZIP_PATH, reporthook=_progress_hook)
-        print()  # newline after progress
-        size_mb = ZIP_PATH.stat().st_size / 1_048_576
-        log.info("Downloaded %.1f MB", size_mb)
-    else:
-        size_mb = ZIP_PATH.stat().st_size / 1_048_576
-        log.info("ZIP already exists: %s (%.1f MB)", ZIP_PATH, size_mb)
-
     try:
-        _verify_zip_integrity(ZIP_PATH)
+        if ZIP_PATH.exists():
+            _verify_zip_integrity(ZIP_PATH)
+        else:
+            log.info("Downloading to %s ...", ZIP_PATH)
+            with TemporaryDirectory(dir=RAW_DIR) as staging:
+                staged = Path(staging) / ZIP_PATH.name
+                urlretrieve(URL, staged, reporthook=_progress_hook)
+                print()
+                _verify_zip_integrity(staged)
+                staged.replace(ZIP_PATH)
     except (OSError, ValueError) as e:
-        log.error("ZIP integrity check failed: %s", e)
+        log.error("Download or ZIP integrity check failed: %s", e)
         return 1
 
     # Extract

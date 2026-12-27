@@ -11,6 +11,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PACKAGE_ROOT))
+from lib.imago_identity import STANDALONE_DIRS
+
 BACKUP_ROOT = PACKAGE_ROOT / ".backup"
 MANIFEST_PATH = BACKUP_ROOT / "manifest.json"
 
@@ -66,6 +69,8 @@ def _relative_targets() -> list[Path]:
 
     for pattern in DIR_GLOBS:
         for path in sorted(PACKAGE_ROOT.glob(pattern)):
+            if path.parent == PACKAGE_ROOT / "output" and path.name.lower() in STANDALONE_DIRS:
+                continue
             if path.is_dir():
                 add(path)
 
@@ -173,7 +178,23 @@ def restore(*, force: bool) -> int:
         print("ERROR: Invalid .backup/manifest.json; expected a string path list.")
         return 1
 
-    paths = [Path(p) for p in raw_paths]
+    paths = []
+    for name in raw_paths:
+        rel = Path(name)
+        matches_glob = len(rel.parts) == 2 and any(
+            rel.match(pattern) for pattern in DIR_GLOBS + FILE_GLOBS
+        )
+        if rel.is_absolute() or ".." in rel.parts or (
+            rel.as_posix() not in EXACT_CLEAN_TARGETS and not matches_glob
+        ):
+            print(f"ERROR: Invalid backup target {name!r}")
+            return 1
+        # Older backups can include standalone packages. Restoring only the public
+        # directory would detach it from its matching verification report.
+        if rel.parent == Path("output") and rel.name.lower() in STANDALONE_DIRS:
+            print(f"Skipping standalone release {rel} in the backup.")
+            continue
+        paths.append(rel)
 
     missing_sources: list[Path] = []
     conflicts: list[Path] = []

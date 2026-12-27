@@ -39,6 +39,7 @@ from lib.constants import (
     QUANTILE_NAME_LIST,
     QUANTILES,
 )
+from lib.imago_identity import DEVELOPER, DISPLAY_NAME, MODEL_ID, STANDALONE_DIRS, WEBSITE
 from lib.norms import load_norms
 from lib.provenance import (
     _resolve_norms_lock_path,
@@ -217,14 +218,14 @@ def convert_to_onnx(models: dict) -> dict[str, "onnx.ModelProto"]:
         )
         sys.exit(1)
 
-    from lib.compact import CompactRegressor, add_features_to_graph
+    from lib.imago import ImagoRegressor, add_features_to_graph
 
     _patch_onnxmltools_xgb3()
 
     onnx_models = {}
     for key, model in models.items():
         centers = None
-        if isinstance(model, CompactRegressor):
+        if isinstance(model, ImagoRegressor):
             centers = model.centers
             model = model.estimator
         width = N_FEATURES + (20 if centers is not None else 0)
@@ -461,6 +462,25 @@ def validate_merged_parity(
 # ---------------------------------------------------------------------------
 
 
+def _guard_research_destination(output_dir: Path, *, replace_tree: bool) -> None:
+    """Keep research exports out of standalone packages and their frozen studies."""
+    if not replace_tree and (output_dir / "README.md").is_symlink():
+        raise ValueError("Refusing to overwrite a linked README.md")
+    resolved = output_dir.resolve()
+    if not resolved.is_relative_to(PACKAGE_ROOT):
+        return  # The existing writer separately enforces its package-root constraint.
+    parts = resolved.relative_to(PACKAGE_ROOT).parts
+    if parts and parts[0].lower() in {".compact", "reports"}:
+        raise ValueError("Cannot export over a saved Imago study or report")
+    if parts and parts[0].lower() == "output":
+        if len(parts) > 1 and parts[1].lower() in STANDALONE_DIRS:
+            raise ValueError("Use make package-imago for standalone releases")
+        if replace_tree and len(parts) == 1 and resolved.is_dir() and any(
+            child.name.lower() in STANDALONE_DIRS for child in resolved.iterdir()
+        ):
+            raise ValueError("Flat export would remove Imago. Specify --output-dir output/reference.")
+
+
 def save_onnx_file(merged_model: object, output_dir: Path) -> None:
     """Write single merged model.onnx to output directory."""
     import onnx
@@ -468,6 +488,7 @@ def save_onnx_file(merged_model: object, output_dir: Path) -> None:
     resolved = output_dir.resolve()
     if not resolved.is_relative_to(PACKAGE_ROOT) or resolved == PACKAGE_ROOT:
         raise ValueError(f"output_dir must be a subdirectory of the package root: {output_dir}")
+    _guard_research_destination(output_dir, replace_tree=True)
     if output_dir.exists():
         shutil.rmtree(output_dir)
     output_dir.mkdir(parents=True)
@@ -658,8 +679,12 @@ def generate_config(
         config["hyperparameters"] = hyperparameters
         if "enhanced" in hyperparameters:
             mapping = json.loads((PACKAGE_ROOT / "artifacts/mini_ipip_mapping.json").read_text())
-            config["model_name"] = "compact-xgboost"
-            config["model_display_name"] = "Mini-IPIP compact XGBoost"
+            config.update(
+                model_name=MODEL_ID,
+                model_display_name=DISPLAY_NAME,
+                developer=DEVELOPER,
+                website=WEBSITE,
+            )
             config["primary_form"] = {
                 "name": "Mini-IPIP",
                 "items": [item["id"] for item in mapping["items"]],
@@ -1565,6 +1590,8 @@ def _discover_variants(output_dir: Path) -> list[tuple[str, Path]]:
         return []
     variants = []
     for child in sorted(output_dir.iterdir()):
+        if child.name.lower() in STANDALONE_DIRS:  # Standalone release with its own card and uploader.
+            continue
         if child.is_dir() and (child / "config.json").is_file():
             variants.append((child.name, child))
     return variants
@@ -1616,6 +1643,13 @@ def main() -> int:
     )
     add_provenance_args(parser)
     args = parser.parse_args()
+
+    try:
+        _guard_research_destination(
+            PACKAGE_ROOT / args.output_dir, replace_tree=not (args.repo_readme or args.readme_only)
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
 
     # --- repo-readme mode: scan output dir and write top-level README ---
     if args.repo_readme:
@@ -1762,7 +1796,7 @@ def main() -> int:
     try:
         readme = generate_readme(config, artifacts_dir, models_dir, variant_name=variant_name)
         if "primary_form" in config:
-            readme = "# Mini-IPIP compact XGBoost\n\nCandidate awaiting evaluation. See the study report before use.\n"
+            readme = f"# {DISPLAY_NAME} by {DEVELOPER}\n\nCandidate awaiting evaluation. See the study report before use.\n"
     except (FileNotFoundError, ValueError, json.JSONDecodeError) as e:
         log.error("README generation failed strict provenance checks: %s", e)
         return 1

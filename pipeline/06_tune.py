@@ -25,7 +25,6 @@ import logging
 import shutil
 import sys
 import time
-import warnings
 from pathlib import Path
 from typing import Any
 
@@ -35,8 +34,6 @@ sys.path.insert(0, str(PACKAGE_ROOT))
 import numpy as np
 import pandas as pd
 import xgboost as xgb
-from scipy import stats
-from scipy.stats import ConstantInputWarning
 
 from lib.config import load_config_with_base
 from lib.constants import (
@@ -53,6 +50,7 @@ from lib.parallelism import coerce_positive_int, resolve_default_xgb_n_jobs
 from lib.provenance import add_provenance_args, build_provenance
 from lib.provenance_checks import build_split_signature as _build_split_signature
 from lib.scoring import raw_score_to_percentile
+from lib.scoring import safe_pearson as _safe_pearson
 from lib.sparsity import apply_adaptive_sparsity_balanced, apply_sparsity_single
 
 logging.basicConfig(
@@ -133,23 +131,6 @@ def _load_mini_ipip_mapping(artifacts_dir: Path) -> dict[str, list[str]]:
     """Load Mini-IPIP mapping from artifacts directory (fail closed)."""
     mapping_path = artifacts_dir / "mini_ipip_mapping.json"
     return load_mini_ipip_mapping(mapping_path)
-
-
-def _safe_pearson(
-    y_true: np.ndarray,
-    y_pred: np.ndarray,
-    floor: float = -1.0,
-) -> float:
-    """Compute Pearson r with a deterministic floor for invalid outputs."""
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", ConstantInputWarning)
-            r, _ = stats.pearsonr(y_true, y_pred)
-    except (ValueError, TypeError, FloatingPointError):
-        return floor
-    if not np.isfinite(r):
-        return floor
-    return float(r)
 
 
 def deployment_aligned_objective(
@@ -309,8 +290,8 @@ def _run_optuna_tuning(
         X_train_tune = X_train
         y_train_tune = y_train
 
-    if "compact" in config:
-        from lib.compact_search import search
+    if "imago" in config:
+        from lib.imago_search import search
 
         return search(
             X_train_tune, y_train_tune, X_val, y_val, y_val_pct, config, item_info,
@@ -577,6 +558,10 @@ def main() -> int:
     else:
         log.info("No config specified; using default sparsity settings (disabled)")
 
+    if "imago" in config and (args.gpu or args.parallel_trials != 1):
+        log.error("Imago tuning runs one CPU trial at a time with parallel domain fits.")
+        return 1
+
     config_data_dir = Path(config.get("data_dir", DEFAULT_DATA_DIR))
     config_artifacts_dir = Path(config.get("artifacts_dir", DEFAULT_ARTIFACTS_DIR))
 
@@ -596,6 +581,13 @@ def main() -> int:
     )
     if not output_path.is_absolute():
         output_path = PACKAGE_ROOT / output_path
+    if (
+        "imago" in config
+        and (PACKAGE_ROOT / ".git").exists()
+        and output_path.resolve() == PACKAGE_ROOT / "artifacts/tuned_params.json"
+    ):
+        log.error("Use make all-imago or a separate --output to protect research parameters.")
+        return 1
 
     log.info("=" * 60)
     log.info("IPIP-BFFM Hyperparameter Tuning")
@@ -730,6 +722,17 @@ def main() -> int:
         log.info("Loaded Mini-IPIP mapping (%d domains)", len(mini_ipip_items))
 
     # Run tuning
+    if "imago" in config:
+        from lib.imago import bind_checkpoints
+
+        bind_checkpoints(
+            Path("optimization"),
+            config=config,
+            train=train_sha256,
+            validation=val_sha256,
+            item_info=item_info_sha256,
+            mapping=mini_ipip_items,
+        )
     try:
         best_params = _run_optuna_tuning(
             X_train, y_train,

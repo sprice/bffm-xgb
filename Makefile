@@ -79,20 +79,35 @@ _CALLER_PARALLEL_MAKEFLAGS = $(filter -j% -j --jobserver-auth=% --jobserver-fds=
 
 .PHONY: all setup setup-python setup-typescript setup-web download load norms norms-check provenance-check provenance-check-full verify-release pull-reference prepare correlations tune train train-1 train-2 train-3 validate baselines simulate export export-all export-repo-readme export-readme export-reference export-ablation-none export-ablation-focused figures research-eval research-eval-reference research-eval-ablation-none research-eval-ablation-focused research-summary research-summary-strict notes gen-docs check-docs refresh-docs upload-hf upload-hf-reference lint format typecheck ci test test-lib test-inference test-web fixtures smoke smoke-clean archive clean restore web-setup web-dev web-build deploy-web
 
-# One compact run. The historical all-variant workflow is opt-in.
-.PHONY: resume status historical-all
-all resume:
-	@command -v uv >/dev/null || { echo "Install uv first (docs/compact.md)"; exit 1; }
+# Full pipeline, delegated to scripts/run-pipeline.sh -- the single source of
+# truth for the stage sequence, so `make all` and the script cannot drift (the
+# bug that once dropped gen-docs from this recipe). The script runs each stage as
+# a sub-make in order (parallelism stays inside train / research-eval) and adds
+# per-stage logging/timing, completed-stage checkpoints, and --resume. For a tuned
+# or partial run (thread counts, --reference-only, --start-stage, --resume), call
+# the script directly with its env vars/flags; plain `make all` is the full run.
+all:
+	bash scripts/run-pipeline.sh
+
+# Isolated single-model experiment. Only the explicit upload target writes to HF.
+.PHONY: all-imago resume-imago status-imago package-imago verify-imago preview-hf-imago upload-hf-imago
+all-imago resume-imago:
+	@command -v uv >/dev/null || { echo "Install uv first (docs/imago.md)"; exit 1; }
 	@uv sync --locked
 	@if [ "$$(uname -s)" = Darwin ]; then \
-		exec caffeinate -i uv run --no-sync python scripts/compact_run.py $@; \
-	else exec uv run --no-sync python scripts/compact_run.py $@; fi
+		exec caffeinate -i uv run --no-sync python scripts/imago_run.py $(@:-imago=); \
+	else exec uv run --no-sync python scripts/imago_run.py $(@:-imago=); fi
 
-status:
-	uv run --no-sync python scripts/compact_run.py status
+status-imago:
+	uv run --no-sync python scripts/imago_run.py status
 
-historical-all:
-	bash scripts/run-pipeline.sh
+# Use environment variables for optional RUN_ID and IMAGO_VERSION.
+# These targets cannot trigger training, dependency downloads or the legacy uploader.
+package-imago verify-imago preview-hf-imago:
+	uv run --offline --no-sync python scripts/imago_release.py $@
+
+upload-hf-imago:
+	uv run --offline --no-sync python scripts/publish_imago.py
 
 setup: setup-python setup-typescript setup-web
 
@@ -141,7 +156,7 @@ provenance-check-full:
 #                                                export-readme does NOT re-stamp it)
 #   - notes / research_summary:                  make notes
 #   - figures:                                   make figures
-# Only a FULL pipeline run (`make all`) changes model.onnx. See the check_provenance.py
+# The historical pipeline (`make all`) rebuilds the release model. See check_provenance.py
 # module docstring for the per-WARN reconcile mapping.
 verify-release:
 	$(PY) scripts/check_provenance.py --strict $(_STRICT_HEAD_FLAG) $(_REFERENCE_ONLY_FLAG)
@@ -564,6 +579,8 @@ else
 	@printf '%s\n' '$(shell git rev-parse HEAD 2>/dev/null || echo unknown)' > .git-hash
 	@echo "==> Uploading project to $(REMOTE_HOST):$(REMOTE_DIR)..."
 	$(RSYNC) \
+		--exclude='/.compact' \
+		--exclude='/reports' \
 		--exclude='.venv/' \
 		--exclude='__pycache__/' \
 		--exclude='node_modules/' \
@@ -611,7 +628,7 @@ else
 	$(RSYNC) $(REMOTE_USER)@$(REMOTE_HOST):$(REMOTE_DIR)/artifacts/ipip_bffm_norms.json ./artifacts/ 2>/dev/null || true
 	$(RSYNC) $(REMOTE_USER)@$(REMOTE_HOST):$(REMOTE_DIR)/artifacts/ipip_bffm_norms.meta.json ./artifacts/ 2>/dev/null || true
 	$(RSYNC) $(REMOTE_USER)@$(REMOTE_HOST):$(REMOTE_DIR)/artifacts/variants/ ./artifacts/variants/ 2>/dev/null || true
-	$(RSYNC) $(REMOTE_USER)@$(REMOTE_HOST):$(REMOTE_DIR)/output/ ./output/ 2>/dev/null || true
+	$(RSYNC) --exclude='/imago' --exclude='/compact' $(REMOTE_USER)@$(REMOTE_HOST):$(REMOTE_DIR)/output/ ./output/ 2>/dev/null || true
 	$(RSYNC) $(REMOTE_USER)@$(REMOTE_HOST):$(REMOTE_DIR)/artifacts/research_summary.json ./artifacts/ 2>/dev/null || true
 	$(RSYNC) $(REMOTE_USER)@$(REMOTE_HOST):$(REMOTE_DIR)/notes/ ./notes/ 2>/dev/null || true
 	$(RSYNC) $(REMOTE_USER)@$(REMOTE_HOST):$(REMOTE_DIR)/figures/ ./figures/ 2>/dev/null || true
@@ -901,6 +918,8 @@ remote-1-gpu:
 	@echo "==> Phase 1 (GPU): Pushing source + artifacts to GPU instance..."
 	@printf '%s\n' '$(shell git rev-parse HEAD 2>/dev/null || echo unknown)' > .git-hash
 	$(GPU_RSYNC) \
+		--exclude='/.compact' \
+		--exclude='/reports' \
 		--exclude='.venv/' \
 		--exclude='__pycache__/' \
 		--exclude='node_modules/' \

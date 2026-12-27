@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { InfoCards } from "./InfoCards";
 
 interface AssessmentContentProps {
@@ -11,6 +12,16 @@ export function AssessmentPage({
   primaryActionLabel,
   children,
 }: AssessmentContentProps) {
+  const [isImago, setIsImago] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/health", { signal: controller.signal, cache: "no-store" })
+      .then((response) => response.ok ? response.json() : null)
+      .then((data) => setIsImago(data?.model === "imago"))
+      .catch(() => {}); // The assessment works without the optional model label.
+    return () => controller.abort();
+  }, []);
+
   return (
     <div className="flex flex-col gap-10">
       <div className="pt-2 pb-4">
@@ -43,7 +54,7 @@ export function AssessmentPage({
       </div>
 
       <div className="flex flex-col gap-8 animate-in stagger-4">
-        <InfoCards />
+        <InfoCards isImago={isImago} />
       </div>
 
       <div className="py-6 animate-in stagger-5">

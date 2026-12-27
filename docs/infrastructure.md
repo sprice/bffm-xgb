@@ -1,6 +1,6 @@
 # Infrastructure Guide
 
-The compact runner works locally on a CPU and has no cloud dependencies beyond downloading data and packages. See the [compact run guide](compact.md). The remaining instructions and figures describe the earlier workflow.
+The Imago runner works locally on a CPU and has no cloud dependencies beyond downloading data and packages. See the [Imago training guide](imago.md). The remaining instructions and figures describe the earlier workflow.
 
 ## Overview
 

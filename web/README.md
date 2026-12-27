@@ -1,10 +1,10 @@
 # BFFM-XGB Web Assessment
 
-20-item Big Five personality assessment scored by the BFFM-XGB ONNX model. React frontend, Hono API server, deployed as a HuggingFace Docker Space.
+20-item Big Five personality assessment scored with the Imago study export or a historical BFFM-XGB model. React frontend, Hono API server, deployed as a HuggingFace Docker Space.
 
 ## Local Development
 
-Requires Node 22.12+ and an ONNX bundle. The client reads the [Mini-IPIP mapping](../artifacts/mini_ipip_mapping.json). For the [compact study](../docs/compact.md), run the commands below from `web/` after acceptance. To use the historical model, point MODEL_DIR to a populated `../output/reference/` instead.
+Requires Node 22.12+ and an ONNX bundle. The client reads the [Mini-IPIP mapping](../artifacts/mini_ipip_mapping.json). For the [Imago study](../docs/imago.md), run the commands below from `web/` after acceptance. To use the historical model, point MODEL_DIR to a populated `../output/reference/` instead.
 
 ```bash
 # Install dependencies
@@ -13,6 +13,8 @@ npm ci
 # Start dev server (Vite on :5173, Hono API on :7860)
 MODEL_DIR="$PWD/../reports/accepted" npm run dev
 ```
+
+The server can also load the [standalone Imago release](../docs/imago-release.md) with `MODEL_DIR="$PWD/../output/imago" npm run dev` from `web/`. It reads the interval adjustments for the selected form from the release configuration. With Imago, the prediction endpoint accepts exactly the 20 Mini-IPIP items or all 50 items. Send original integer responses from 1 to 5. The server handles reverse scoring.
 
 Vite proxies `/api/*` requests to the Hono server. Hot-reload works for both client and server code.
 

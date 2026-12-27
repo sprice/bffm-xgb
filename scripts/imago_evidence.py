@@ -7,6 +7,7 @@ import shutil
 import sqlite3
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from itertools import combinations, product
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -18,11 +19,15 @@ from scipy.special import ndtr
 from sklearn.linear_model import LinearRegression, Ridge
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from lib.compact import atomic_json, sha
 from lib.config import load_config_with_base
 from lib.constants import DOMAINS, ITEM_COLUMNS
+from lib.imago import atomic_json, bind_checkpoints, read_checkpoint, sha, write_checkpoint
+from lib.imago_identity import DEVELOPER, DISPLAY_NAME
+from lib.item_info import normalize_item_info
 from lib.mini_ipip import flatten_mini_ipip_items, load_mini_ipip_mapping
 from lib.models import load_domain_models
+from lib.parallelism import imago_workers
+from lib.sparsity import apply_adaptive_sparsity_balanced
 from lib.splits import assign_splits
 from python.inference import IPIPBFFMPredictor
 
@@ -100,7 +105,9 @@ def bands(t, q, axis):
 
 
 class Study:
-    def __init__(self):
+    def __init__(self, pool=None, workers=1):
+        self.pool = pool
+        self.workers = workers
         self.config = read(BUNDLE / "config.json")
         self.ids = flatten_mini_ipip_items(load_mini_ipip_mapping(MAPPING))
         if (
@@ -134,12 +141,17 @@ class Study:
         return ndtr((y - self.mu) / self.sd) * 100
 
     def predict(self, x):
-        raw = np.vstack(
-            [
-                np.asarray(self.session.run(["scores"], {"input": x[i : i + 4096]})[0])
-                for i in range(0, len(x), 4096)
-            ]
-        )
+        # Keep ONNX reductions single-threaded within each independent batch.
+        size = min(4096, max(64, (len(x) + self.workers - 1) // self.workers))
+
+        def batch(i):
+            return np.asarray(self.session.run(["scores"], {"input": x[i : i + size]})[0])
+
+        starts = range(0, len(x), size)
+        if self.pool is not None and len(starts) > 1:
+            raw = np.vstack(list(self.pool.map(batch, starts)))
+        else:
+            raw = np.vstack(list(map(batch, starts)))
         if not np.isfinite(raw).all():
             raise ValueError("Nonfinite ONNX output")
         return raw.reshape(-1, 5, 3).astype(float)
@@ -158,9 +170,19 @@ class Study:
         q = self.quantiles(raw)
         p = q[:, :, 1]
         t = self.truth
+        # Reproduce stage 08's fixed balanced mask on the actual deployed graph.
+        balanced = apply_adaptive_sparsity_balanced(
+            pd.DataFrame(self.full, columns=ITEM_COLUMNS),
+            normalize_item_info(read(DATA / "item_info.json")),
+            min_items_per_domain=4,
+            min_total_items=20,
+            max_total_items=20,
+            rng=np.random.default_rng(42),
+        ).to_numpy(np.float32)
+        balanced_q = self.quantiles(self.predict(balanced))
         # Verify joblib vs ONNX on complete and actual fixed responses.
         native = load_domain_models(MODEL)
-        for x in [self.full[:256], self.mini[:256]]:
+        for x in [self.full[:256], self.mini[:256], balanced[:256]]:
             pred = np.column_stack(
                 [native[d][k].predict(x) for d in DOMAINS for k in ("q05", "q50", "q95")]
             )
@@ -170,6 +192,7 @@ class Study:
         estimated = (10 * np.median(raw, axis=2) - obs) / 6
         out = dict(
             overall=interval(t, q),
+            random20=interval(t, balanced_q),
             domains={},
             controls={},
             country={},
@@ -231,6 +254,13 @@ class Study:
         atomic_json(runtime / "golden_vectors.json", golden)
 
     def stress(self):
+        bind_checkpoints(
+            Path("checks"),
+            model=sha(BUNDLE / "model.onnx"),
+            config=sha(BUNDLE / "config.json"),
+            mapping=sha(MAPPING),
+            test=sha(DATA / "test.parquet"),
+        )
         rng = np.random.default_rng(42)
         ids = rng.choice(len(self.full), min(1024, len(self.full)), replace=False)
         x = self.mini[ids]
@@ -240,10 +270,12 @@ class Study:
 
         def check(name, fn):
             path = Path("checks") / (name + ".json")
-            if not path.exists():
+            result = read_checkpoint(path)
+            if result is None:
                 print("Stress", name, flush=True)
-                atomic_json(path, fn())
-            rows[name] = read(path)
+                result = fn()
+                write_checkpoint(path, result)
+            rows[name] = result
 
         def structure(a):
             raw = self.predict(a)
@@ -352,6 +384,7 @@ class Study:
 
 def acceptance(policy, history, scores, paired, random_r, n_bytes, gates, signature) -> dict:
     m = scores["overall"]
+    exported_random_r = scores["random20"]["r"]
     lo, hi = policy["coverage"]
     checks = {
         "same_split": signature == history["provenance"]["split_signature"],
@@ -359,12 +392,14 @@ def acceptance(policy, history, scores, paired, random_r, n_bytes, gates, signat
         "size": n_bytes <= policy["max_bytes"],
         "mini_r": m["r"] is not None and m["r"] >= policy["min_r"],
         "mini_mae": m["mae"] <= policy["max_mae"],
-        "random_r": random_r >= policy["min_random_r"],
+        "random_r": exported_random_r is not None and exported_random_r >= policy["min_random_r"],
         "coverage": lo <= m["coverage"] <= hi,
         "width": m["width"] <= policy["max_width"],
         "paired_r": paired["delta_r_ci"][0] > 0,
         "paired_mae": paired["delta_mae_ci"][1] < 0,
         "export_matches_estimates": m["r"] is not None
+        and exported_random_r is not None
+        and abs(exported_random_r - random_r) < 1e-4
         and abs(m["r"] - paired["ml_r"]) < 1e-4
         and abs(m["mae"] - paired["ml_mae"]) < 0.01,
     }
@@ -375,7 +410,11 @@ def acceptance(policy, history, scores, paired, random_r, n_bytes, gates, signat
             >= history["mini_ipip"]["ml_per_domain"][d] - policy["max_domain_loss"]
         )
     return dict(
-        passed=all(checks.values()), checks=checks, bytes=n_bytes, random_r=random_r, policy=policy
+        passed=all(checks.values()),
+        checks=checks,
+        bytes=n_bytes,
+        random_r=exported_random_r,
+        policy=policy,
     )
 
 
@@ -384,7 +423,7 @@ def report():
 
     dest = Path("report")
     dest.mkdir(exist_ok=True)
-    policy = load_config_with_base("configs/compact.yaml")["compact"]
+    policy = load_config_with_base("configs/imago.yaml")["imago"]
     history = read("artifacts/historical_mini.json")
     scores = read("analysis/scores.json")
     validation = read(REF / "validation_results.json")
@@ -428,7 +467,7 @@ def report():
         )
     table = "\n".join(rows)
     failed = ", ".join(k for k, v in decision["checks"].items() if not v) or "None"
-    summary = f"""# Mini-IPIP compact XGBoost
+    summary = f"""# {DISPLAY_NAME} by {DEVELOPER}
 
 **{result}** on the frozen engineering criteria. Failed checks — {failed}.
 
@@ -488,12 +527,12 @@ Mini-IPIP by Donnellan, Oswald, Baird and Lucas (2006).
 | Ordinary linear regression | {fmt(scores["controls"]["ols"]["r"])} | {scores["controls"]["ols"]["mae"]:.2f} |
 | Ridge regression | {fmt(scores["controls"]["ridge"]["r"])} | {scores["controls"]["ridge"]["mae"]:.2f} |
 | Historical XGBoost | {history["mini_ipip"]["ml_r"]:.4f} | {history["mini_ipip"]["ml_mae"]:.2f} |
-| Compact ONNX | {fmt(m["r"])} | {m["mae"]:.2f} |
+| {DISPLAY_NAME} ONNX | {fmt(m["r"])} | {m["mae"]:.2f} |
 
 Paired respondent bootstrap against conventional scoring gave 95% intervals
 of {paired["delta_r_ci"]} for the correlation change and {paired["delta_mae_ci"]}
 for the MAE change. Historical XGBoost comparisons are descriptive.
-Random balanced 20-item recovery was {decision["random_r"]:.4f}.
+Random balanced 20-item ONNX recovery was {fmt(decision["random_r"])}.
 Sequential simulation and correlation-ranked item selection are separate
 secondary comparisons. Neither defines the fixed Mini-IPIP form.
 
@@ -542,7 +581,11 @@ for synthetic checks, and training/training_report.json for all three folds.
             alpha=0.7,
             label="Enhanced" if flag else "Original",
         )
-    ax.set(xlabel="Estimated ensemble size (MB)", ylabel="Mini-IPIP validation r")
+    ax.set(
+        title=f"{DISPLAY_NAME} model selection",
+        xlabel="Estimated ensemble size (MB)",
+        ylabel="Mini-IPIP validation r",
+    )
     ax.legend()
     (dest / "optimization").mkdir(exist_ok=True)
     fig.savefig(dest / "optimization/size_accuracy_curve.png", dpi=160, bbox_inches="tight")
@@ -551,7 +594,7 @@ for synthetic checks, and training/training_report.json for all three folds.
     files = {
         "environment.json": "environment.json",
         "inputs.json": "inputs.json",
-        "configs/compact.yaml": "compact.yaml",
+        "configs/imago.yaml": "imago.yaml",
         "artifacts/tuned_params.json": "optimization/parameters.json",
         "artifacts/historical_mini.json": "baselines/history.json",
         "artifacts/mini_ipip_mapping.json": "mini_ipip_mapping.json",
@@ -592,18 +635,27 @@ for synthetic checks, and training/training_report.json for all three folds.
         "optimization/size_accuracy_curve.png",
     ]
     atomic_json(dest / "manifest.json", {name: sha(dest / name) for name in names})
-    with ZipFile(dest / "research-evidence.zip", "w", ZIP_DEFLATED) as z:
+    # A wrapper retry can regenerate an already linked diagnostic report.
+    # Keep its last complete archive available until the new one is closed.
+    archive = dest / "research-evidence.zip"
+    staged = archive.with_suffix(".zip.tmp")
+    with ZipFile(staged, "w", ZIP_DEFLATED) as z:
         for name in [*names, "manifest.json"]:
             z.write(dest / name, name)
+    staged.replace(archive)
     print(detail)
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "report":
         report()
-    elif sys.argv[1] == "score":
-        Study().score()
-    elif sys.argv[1] == "stress":
-        Study().stress()
+    elif sys.argv[1] in {"score", "stress"}:
+        workers = imago_workers()
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            study = Study(pool, workers)
+            if sys.argv[1] == "score":
+                study.score()
+            else:
+                study.stress()
     else:
         raise SystemExit("Choose score, stress or report")

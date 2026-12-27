@@ -44,8 +44,21 @@ export function ResultsView({ results, heading = "Your Big Five Profile", thirdP
   return (
     <div className="bg-surface border border-border rounded-lg p-6 sm:p-8 shadow-sm animate-in" role="region" aria-label="Assessment results">
       <h2 className="font-display text-3xl font-semibold text-center mb-1">{heading}</h2>
-      <p className="text-center text-text-muted text-base mb-8">
-        Percentile scores based on 20 items
+      <p className="text-center text-text-muted text-base mb-2">
+        Estimated percentiles based on 20 answers
+      </p>
+      <p className="mx-auto max-w-prose text-center text-text-muted text-sm mb-8">
+        The comparison group consists of people who chose to take an online test
+        at the{" "}
+        <a
+          href="https://openpsychometrics.org/_rawdata/"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-primary underline"
+        >
+          Open-Source Psychometrics Project
+        </a>
+        . This group does not represent the general population.
       </p>
 
       <div className="flex flex-col gap-7">

@@ -1,4 +1,4 @@
-export function InfoCards() {
+export function InfoCards({ isImago = false }: { isImago?: boolean }) {
   return (
     <>
       <div className="bg-surface border border-border rounded-lg p-5 sm:p-6 shadow-sm">
@@ -49,16 +49,17 @@ export function InfoCards() {
         </h3>
 
         <p className="text-base text-text-muted leading-relaxed">
-          A custom machine-learning model built for this project,{" "}
-          <a
-            href="https://github.com/sprice/bffm-xgb"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-primary font-medium hover:underline"
-          >
-            BFFM-XGB
-          </a>{" "}
-          scores responses.
+          {isImago ? (
+            <>
+              This assessment uses Imago by{" "}
+              <a href="https://superfive.co" className="text-primary font-medium hover:underline">
+                Superfive
+              </a>
+              .
+            </>
+          ) : (
+            "This assessment uses a model from the BFFM-XGB research project."
+          )}
         </p>
 
         <p className="text-base text-text-muted leading-relaxed mt-3">

@@ -1,6 +1,6 @@
 # Single reference fit. Historical configs remain reproducible.
 name: reference
-description: Mini-IPIP compact XGBoost
+description: Imago
 output_dir: models/reference
 sparsity:
   enabled: true
@@ -22,7 +22,7 @@ validation:
     min_pearson_r: 0.90
     min_coverage_90: 0.88
     per_domain: {min_pearson_r: 0.85, min_coverage_90: 0.87}
-compact:
+imago:
   max_bytes: 30000000
   trials: 200
   finalists: 5

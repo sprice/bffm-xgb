@@ -1,17 +1,27 @@
 # BFFM-XGB: machine learning for shorter Big Five assessments
 
-## Compact Mini-IPIP study
+## Imago by [Superfive](https://superfive.co)
 
-Run **`make all`** on the `compact-xgboost` branch. See the
-[Mac setup and study design](docs/compact.md) for prerequisites and recovery.
-The study fits one XGBoost ensemble and checks whether its ONNX graph fits
-30 MB while retaining accuracy and useful prediction intervals. The assessment
-uses the [Mini-IPIP questions](https://ipip.ori.org/MiniIPIPKey.htm).
-`make status` shows progress. Use `make resume` after an interruption.
+Imago estimates Big Five personality scores from the 20-question Mini-IPIP, Imago Adaptive 25
+or the 50-question IPIP Big-Five Factor Markers. One ONNX file scores all three.
+The [standalone release](docs/imago-release.md) includes the questionnaires,
+norms and scoring examples for Python and TypeScript.
 
-Read `reports/latest/REPORT.md` and keep `reports/latest/research-evidence.zip`
-for review. A passing model appears in `reports/accepted/`. The figures and
-Hugging Face links below describe the earlier reference release.
+| Task | Command |
+| --- | --- |
+| Package an accepted run in `output/imago/` | `make package-imago` |
+| Check the model, documents and examples | `make verify-imago` |
+| Preview the ten files for `slowworks/imago` offline | `make preview-hf-imago` |
+| Train one new candidate | `make all-imago` |
+| Inspect or resume training | `make status-imago` or `make resume-imago` |
+
+See [training Imago on a Mac](docs/imago.md) for setup and study design.
+The latest study report is in `reports/latest/REPORT.md`. Packaging uses the
+last passing study in `reports/accepted/`. Publication requires an explicit
+[upload command](docs/imago-release.md#publish-only-when-ready).
+
+Plain `make all` continues to train the three research variants, `reference`,
+`ablation_none` and `ablation_focused`. Imago has its own training and release commands.
 
 ## Historical reference release
 
@@ -86,7 +96,7 @@ Give it answers (1–5 scale, reverse-scored), get percentiles with 90% predicti
 
 ```bash
 make setup     # Python (uv sync), TypeScript, and web dependencies
-make historical-all  # Reproduce the earlier multi-variant study
+make all  # Reproduce the earlier multi-variant study
 make test      # All tests: lib, inference, and web
 make lint      # Lint (ruff)
 make typecheck # Static type check (basedpyright, standard mode)

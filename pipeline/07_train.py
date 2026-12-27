@@ -38,7 +38,6 @@ from scipy import stats
 from sklearn.metrics import mean_absolute_error, mean_squared_error
 from sklearn.model_selection import KFold, train_test_split
 
-from lib.compact import features, fit_head, item_centers
 from lib.config import load_config_with_base
 from lib.constants import (
     CALIBRATION_POLICY,
@@ -54,8 +53,17 @@ from lib.constants import (
     QUANTILE_NAMES,
     QUANTILES,
 )
+from lib.imago import (
+    bind_checkpoints,
+    features,
+    fit_head,
+    item_centers,
+    read_checkpoint,
+    write_checkpoint,
+)
 from lib.item_info import file_sha256, load_item_info_strict, load_training_report
 from lib.mini_ipip import load_mini_ipip_mapping
+from lib.models import predict_domains
 from lib.parallelism import coerce_positive_int, resolve_default_xgb_n_jobs
 from lib.provenance import add_provenance_args, build_provenance, relative_to_root
 from lib.provenance_checks import (
@@ -189,6 +197,8 @@ def _load_locked_params(
         raise ValueError(
             f"Locked params file {path} has invalid 'hyperparameters' payload (expected non-empty object)."
         )
+    if "_checkpoint" in params:
+        raise ValueError("Checkpoint paths are internal and cannot be supplied as hyperparameters.")
     if require_provenance and not isinstance(payload.get("provenance"), dict):
         raise ValueError(
             f"Locked params file {path} is missing required 'provenance' object. "
@@ -488,6 +498,7 @@ def _train_single_domain(
     X_eval: pd.DataFrame | None = None,
     y_eval: pd.DataFrame | None = None,
     gpu: bool = False,
+    imago_data: tuple[np.ndarray, np.ndarray, np.ndarray | None] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Train q05/q50/q95 models for a single domain. Thread-safe."""
     use_early_stopping = X_eval is not None and y_eval is not None
@@ -497,13 +508,6 @@ def _train_single_domain(
 
     log.info("  Training %s (raw score prediction)...", DOMAIN_LABELS[domain])
     t0 = time.time()
-    centers = train_array = eval_array = None
-    if "enhanced" in params:
-        if X_eval is None or y_eval is None:
-            raise ValueError("Compact training requires early stopping")
-        centers = item_centers(X_train) if params["enhanced"] else None
-        train_array = features(X_train, centers)
-        eval_array = features(X_eval, centers)
 
     for q in QUANTILES:
         q_name = QUANTILE_NAMES.get(q, f"q{int(q*100)}")
@@ -514,7 +518,8 @@ def _train_single_domain(
             gpu=gpu,
         )
 
-        if "enhanced" in params:
+        if imago_data is not None:
+            train_array, eval_array, centers = imago_data
             assert y_eval is not None
             prefix = params.get("_checkpoint")
             checkpoint = Path(prefix) / f"{domain}_{q_name}.joblib" if prefix else None
@@ -577,6 +582,14 @@ def _train_domain_models(
         n_parallel = 1
     xgb_threads_per_domain = max(1, n_jobs // max(n_parallel, 1))
 
+    # Share the augmented arrays across all five domains, including concurrent fits.
+    imago_data = None
+    if "enhanced" in params:
+        if X_eval is None or y_eval is None:
+            raise ValueError("Imago training requires early stopping")
+        centers = item_centers(X_train) if params["enhanced"] else None
+        imago_data = (features(X_train, centers), features(X_eval, centers), centers)
+
     if n_parallel > 1:
         log.info(
             "  Parallel domains: %d (%d XGBoost threads each, %d total cores)",
@@ -594,6 +607,7 @@ def _train_domain_models(
                     n_jobs=xgb_threads_per_domain,
                     X_eval=X_eval, y_eval=y_eval,
                     gpu=gpu,
+                    imago_data=imago_data,
                 ): domain
                 for domain in DOMAINS
             }
@@ -614,7 +628,8 @@ def _train_domain_models(
                 raise RuntimeError(
                     f"{len(errors)}/{len(DOMAINS)} domain(s) failed to train: {failed}"
                 )
-        return domain_models
+        # Keep evaluation reductions independent of thread completion order.
+        return {domain: domain_models[domain] for domain in DOMAINS}
 
     domain_models = {}
     for domain in DOMAINS:
@@ -622,6 +637,7 @@ def _train_domain_models(
             domain, X_train, y_train, params,
             n_jobs=n_jobs, X_eval=X_eval, y_eval=y_eval,
             gpu=gpu,
+            imago_data=imago_data,
         )
         domain_models[domain] = models
 
@@ -653,14 +669,12 @@ def _evaluate_domain_models(
             + ", ".join(missing_pct_cols)
         )
 
-    for domain, models in domain_models.items():
+    for domain, predictions_raw in predict_domains(domain_models, X_test):
         pct_col = f"{domain}_percentile"
 
         y_true = y_test[pct_col].values
 
-        q_lower_raw = models["q05"].predict(X_test)
-        q50_raw = models["q50"].predict(X_test)
-        q_upper_raw = models["q95"].predict(X_test)
+        q_lower_raw, q50_raw, q_upper_raw = predictions_raw
 
         q_lower_pred = raw_score_to_percentile(q_lower_raw, domain)
         q50_pred = raw_score_to_percentile(q50_raw, domain)
@@ -765,14 +779,12 @@ def _compute_calibration_params(
             + ", ".join(missing_pct_cols)
         )
 
-    for domain, models in domain_models.items():
+    for domain, predictions_raw in predict_domains(domain_models, X_val):
         pct_col = f"{domain}_percentile"
 
         y_true = y_val[pct_col].values
 
-        q_lower_raw = models["q05"].predict(X_val)
-        q50_raw = models["q50"].predict(X_val)
-        q_upper_raw = models["q95"].predict(X_val)
+        q_lower_raw, q50_raw, q_upper_raw = predictions_raw
 
         q_lower_pred = raw_score_to_percentile(q_lower_raw, domain)
         q50_pred = raw_score_to_percentile(q50_raw, domain)
@@ -846,9 +858,9 @@ def _run_cv_fold(
     log.info("%s Starting", fold_label)
     if "_checkpoint" in params:
         params = dict(params, _checkpoint=f"checkpoints/fold-{fold}")
-        cached = Path(params["_checkpoint"]) / "scores.json"
-        if cached.is_file():
-            return json.loads(cached.read_text())
+        cached = read_checkpoint(Path(params["_checkpoint"]) / "scores.json")
+        if cached is not None:
+            return cached
 
     X_train_fold = X.iloc[train_idx].copy()
     X_test_fold = X.iloc[test_idx].copy()
@@ -913,7 +925,7 @@ def _run_cv_fold(
 
     result = {"fold": fold + 1, "metrics": metrics}
     if "_checkpoint" in params:
-        from lib.compact import atomic_json, fixed_form
+        from lib.imago import fixed_form
         from lib.sparsity import apply_adaptive_sparsity_balanced
 
         mini = fixed_form(X_test_fold, mini_ipip_items)
@@ -923,7 +935,7 @@ def _run_cv_fold(
         )
         result["mini_ipip"] = _evaluate_domain_models(domain_models, mini, y_pct_test_fold)
         result["random20"] = _evaluate_domain_models(domain_models, random, y_pct_test_fold)
-        atomic_json(Path(params["_checkpoint"]) / "scores.json", result)
+        write_checkpoint(Path(params["_checkpoint"]) / "scores.json", result)
     return result
 
 
@@ -1334,6 +1346,13 @@ def main() -> int:
 
     config_name = config.get("name", config_path.stem)
     output_dir = PACKAGE_ROOT / config.get("output_dir", f"models/{config_name}")
+    if (
+        "imago" in config
+        and (PACKAGE_ROOT / ".git").exists()
+        and output_dir.resolve() == PACKAGE_ROOT / "models/reference"
+    ):
+        log.error("Use make all-imago or a separate output_dir to protect research models.")
+        return 1
     output_dir.mkdir(parents=True, exist_ok=True)
 
     config_data_dir = Path(config.get("data_dir", DEFAULT_DATA_DIR))
@@ -1499,6 +1518,14 @@ def main() -> int:
                 "lock_policy": lock_policy,
                 "reference_model_dir": relative_to_root(reference_model_dir) if reference_model_dir else None,
             }
+
+    if "imago" in config:
+        if not isinstance(params.get("enhanced"), bool):
+            log.error("Expected Imago tuning results with a boolean enhanced flag.")
+            return 1
+    elif "enhanced" in params:
+        log.error("Imago tuning results cannot be used with a research configuration.")
+        return 1
 
     sparsity_cfg = config.get("sparsity", {})
     training_cfg_raw = config.get("training", {})
@@ -1782,14 +1809,22 @@ def main() -> int:
 
     # Cross-validation robustness analysis
     fit_params = params
-    if "compact" in config:
-        if "enhanced" not in params:
-            raise ValueError("Expected compact tuning results")
+    if "imago" in config:
+        bind_checkpoints(
+            Path("checkpoints"),
+            config=config,
+            params=params,
+            gpu=args.gpu,
+            train=train_sha256,
+            validation=val_sha256,
+            item_info=item_info_sha256,
+            mapping=mini_ipip_items,
+        )
         fit_params = dict(params, _checkpoint="checkpoints/final")
     cv_results = None
     if cv_folds > 1:
         log.info("Step 2: %d-fold cross-validation robustness analysis...", cv_folds)
-        if "compact" in config:
+        if "imago" in config:
             X_trainval, y_trainval, y_trainval_pct = X_train, y_train, y_train_pct
         else:
             X_trainval = pd.concat([X_train, X_val]).reset_index(drop=True)
@@ -2069,7 +2104,7 @@ def main() -> int:
                     gate_failed = True
 
     if gate_failed:
-        if args.no_gate or "compact" in config:
+        if args.no_gate or "imago" in config:
             log.warning(
                 "Quality gates NOT met. Retaining diagnostic "
                 "models/calibration/report anyway. Inspect validation_metrics in "
@@ -2097,11 +2132,12 @@ def main() -> int:
                 DOMAIN_LABELS[domain], cal["observed_coverage"], cal["scale_factor"],
             )
 
-    if "compact" in config:
-        from lib.compact import atomic_json, fixed_form
+    if "imago" in config:
+        from lib.imago import atomic_json, fixed_form
 
         mini_validation = _evaluate_domain_models(
-            domain_models, fixed_form(X_val, mini_ipip_items), y_val_pct
+            domain_models, fixed_form(X_val, mini_ipip_items), y_val_pct,
+            calibration_params=calibration_params_sparse_20_balanced,
         )
         atomic_json(output_dir / "mini_validation.json", mini_validation)
 

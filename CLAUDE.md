@@ -23,10 +23,14 @@ This project's Python is managed entirely by [uv](https://docs.astral.sh/uv/).
 
 ```bash
 make setup       # uv sync + TypeScript + web deps
-make all         # one isolated compact Mini-IPIP study (docs/compact.md)
-make status      # inspect latest compact run
-make resume      # recover an interrupted compact run
-make historical-all  # earlier multi-variant pipeline
+make all-imago         # one isolated Imago training study (docs/imago.md)
+make status-imago      # inspect latest Imago run
+make resume-imago      # recover an interrupted Imago run
+make package-imago     # build output/imago/ from reports/accepted (docs/imago-release.md)
+make verify-imago      # verify local files and both examples
+make preview-hf-imago  # preview slowworks/imago offline
+make upload-hf-imago   # publish the verified release to the public repository
+make all  # earlier multi-variant pipeline
 make ci          # run every CI check in one shot (lint, typecheck, check-docs, provenance, py + 3.11 floor, ts, web)
 make test        # lib + inference + web tests
 make lint        # ruff check (kept at zero findings)

@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import importlib
 import logging
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 import optuna
 from optuna.trial import TrialState
 
-from lib.compact import atomic_json, features, fit_head, fixed_form, item_centers
-from lib.constants import DEFAULT_EARLY_STOPPING_ROUNDS, DOMAINS, QUANTILE_NAMES
-from lib.scoring import raw_score_to_percentile
+from lib.constants import DEFAULT_EARLY_STOPPING_ROUNDS, DOMAINS, QUANTILE_NAMES, QUANTILES
+from lib.imago import atomic_json, bind_checkpoints, features, fit_head, fixed_form, item_centers
+from lib.parallelism import imago_domains, ordered_map
+from lib.scoring import raw_score_to_percentile, safe_pearson
 from lib.sparsity import apply_adaptive_sparsity_balanced
 
 log = logging.getLogger(__name__)
@@ -57,8 +59,20 @@ def select(rows, policy):
     return min(close, key=lambda r: r["bytes"])
 
 
+def predict_percentiles(heads, frame, quantiles, workers=1):
+    # Match the deployed median even when the fitted quantiles cross.
+    def predict(pair):
+        q, d = pair
+        pred = heads[f"{d}_{QUANTILE_NAMES[q]}"].predict(frame)
+        return raw_score_to_percentile(pred.astype(float), d)
+
+    pairs = [(q, d) for q in quantiles for d in DOMAINS]
+    predictions = np.array(list(ordered_map(predict, pairs, workers)))
+    return np.sort(predictions.reshape(len(quantiles), len(DOMAINS), -1).transpose(0, 2, 1), axis=0)
+
+
 def search(x, y, val, target, pct, config, info, mapping, trials, mask, create):
-    policy = config["compact"]
+    policy = config["imago"]
     work = Path("optimization")
     work.mkdir(exist_ok=True)
     train = mask(x, info, config, np.random.default_rng(42), mini_ipip_items=mapping)
@@ -78,50 +92,56 @@ def search(x, y, val, target, pct, config, info, mapping, trials, mask, create):
     actual = pct[[d + "_percentile" for d in DOMAINS]].to_numpy(float)
     centers = item_centers(train)
 
+    workers = min(config["_xgb_n_jobs"], imago_domains(), len(DOMAINS))
+    threads = config["_xgb_n_jobs"] // workers
+    log.info("Imago search: %d simultaneous fits, %d threads each", workers, threads)
+    targets = {d: (y[d + "_score"], target[d + "_score"]) for d in DOMAINS}
+
+    @lru_cache(maxsize=2)
+    def matrices(enhanced):
+        # Masks and centers are fixed across trials. Transform each form once.
+        center = centers if enhanced else None
+        return (
+            features(train, center),
+            features(early, center),
+            {name: features(frame, center) for name, frame in forms.items()},
+        )
+
     def evaluate(params, finalist=None):
-        heads = {}
         center = centers if params["enhanced"] else None
-        a, b = features(train, center), features(early, center)
-        for d in DOMAINS:
-            for q in [0.5] if finalist is None else [0.05, 0.5, 0.95]:
-                model = create(
-                    q,
-                    params,
-                    n_jobs=config["_xgb_n_jobs"],
-                    early_stopping_rounds=DEFAULT_EARLY_STOPPING_ROUNDS,
-                )
-                key = f"{d}_{QUANTILE_NAMES[q]}"
-                path = None if finalist is None else work / f"trial-{finalist}" / (key + ".joblib")
-                heads[key] = fit_head(
-                    model, a, y[d + "_score"], b, target[d + "_score"], center, path
-                )
+        a, b, inputs = matrices(params["enhanced"])
+        quantiles = [0.5] if finalist is None else QUANTILES
+        directory = None if finalist is None else work / f"trial-{finalist}"
+        if directory is not None:
+            # An interrupted study may lose or replace its SQLite trial history.
+            # Never score saved heads under another parameter set with the same ID.
+            bind_checkpoints(directory, params=params)
+
+        def fit(pair):
+            d, q = pair
+            model = create(
+                q, params, n_jobs=threads, early_stopping_rounds=DEFAULT_EARLY_STOPPING_ROUNDS
+            )
+            key = f"{d}_{QUANTILE_NAMES[q]}"
+            path = None if directory is None else directory / (key + ".joblib")
+            train_y, val_y = targets[d]
+            return key, fit_head(model, a, train_y, b, val_y, center, path)
+
+        pairs = [(d, q) for q in quantiles for d in DOMAINS]
+        heads = dict(ordered_map(fit, pairs, workers))
+        estimators = {key: head.estimator for key, head in heads.items()}
         result = {}
         worst = 1.0
-        for name, frame in forms.items():
-            pred = np.column_stack(
-                [raw_score_to_percentile(heads[d + "_q50"].predict(frame), d) for d in DOMAINS]
-            )
-            result[name + "_r"] = float(np.corrcoef(pred.ravel(), actual.ravel())[0, 1])
+        for name, frame in inputs.items():
+            estimates = predict_percentiles(estimators, frame, quantiles, workers)
+            pred = estimates[len(quantiles) // 2]
+            result[name + "_r"] = safe_pearson(actual.ravel(), pred.ravel())
             result[name + "_mae"] = float(np.abs(pred - actual).mean())
             if name != "full":
-                worst = min(
-                    worst,
-                    *(
-                        float(np.corrcoef(a, b)[0, 1])
-                        for a, b in zip(pred.T, actual.T, strict=True)
-                    ),
-                )
+                for truth, estimate in zip(actual.T, pred.T, strict=True):
+                    worst = min(worst, safe_pearson(truth, estimate))
             if name == "mini" and finalist is not None:
-                lo, hi = (
-                    np.column_stack(
-                        [
-                            raw_score_to_percentile(heads[d + "_" + key].predict(frame), d)
-                            for d in DOMAINS
-                        ]
-                    )
-                    for key in ["q05", "q95"]
-                )
-                lo, _, hi = np.sort([lo, pred, hi], axis=0)
+                lo, _, hi = estimates
                 result["coverage"] = float(np.mean((lo <= actual) & (actual <= hi)))
                 result["interval_score"] = float(
                     np.mean(
@@ -147,6 +167,7 @@ def search(x, y, val, target, pct, config, info, mapping, trials, mask, create):
         return result
 
     def objective(trial):
+        trial.set_user_attr("sampler_seed", sampler_seed)
         result = evaluate(proposal(trial, policy["max_bytes"]))
         for k, v in result.items():
             trial.set_user_attr(k, v)
@@ -154,18 +175,26 @@ def search(x, y, val, target, pct, config, info, mapping, trials, mask, create):
         return result["quality"]
 
     study = optuna.create_study(
-        study_name="compact",
+        study_name="imago",
         direction="maximize",
         storage="sqlite:///" + str((work / "search.sqlite").resolve()),
         load_if_exists=True,
-        sampler=optuna.samplers.TPESampler(seed=42),
     )
     # The run lock guarantees there is no other live optimizer.
     for t in study.get_trials(states=(TrialState.RUNNING,)):
         study.tell(t.number, state=TrialState.FAIL)
     complete = study.get_trials(states=(TrialState.COMPLETE,))
-    if not study.trials:
-        for enhanced in (False, True):
+    # SQLite persists trial history, but not the sampler's RNG. Resetting it
+    # to 42 after a restart would replay earlier random startup proposals.
+    sampler_seed = 42 + len(complete)
+    study.sampler = optuna.samplers.TPESampler(seed=sampler_seed)
+    # An interrupted seed trial becomes FAIL above. Restore its feature path
+    # without duplicating seeds that are already queued or complete.
+    seeded = {t.params["enhanced"] for t in complete}
+    for waiting in study.get_trials(states=(TrialState.WAITING,)):
+        seeded.add(waiting.system_attrs["fixed_params"]["enhanced"])
+    for enhanced in (False, True):
+        if enhanced not in seeded:
             study.enqueue_trial(
                 {"enhanced": enhanced, "max_depth": 5, "n_estimators": 750, "learning_rate": 0.095}
             )

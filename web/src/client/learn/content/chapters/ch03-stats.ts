@@ -81,7 +81,7 @@ export const chapter03Stats: Chapter = {
           "text",
         )}
         ${paragraph(
-          `So the respondent scored higher than roughly ${examplePercentile.toFixed(1)}% of the reference sample on Extraversion&mdash;exactly the conversion style used by <code>lib/scoring.py</code> and the inference packages.`,
+          `The estimated Extraversion percentile is ${examplePercentile.toFixed(1)} relative to the training sample of self-selected online volunteers. This group does not represent the general population.`,
         )}
         ${callout(
           "note",

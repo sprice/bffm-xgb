@@ -31,6 +31,8 @@ sys.path.insert(0, str(PACKAGE_ROOT))
 import argparse
 import json
 import logging
+import multiprocessing
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -42,9 +44,10 @@ from lib.constants import ADAPTIVE_STOP, DOMAIN_LABELS, DOMAINS, ITEM_COLUMNS, M
 from lib.item_info import (
     load_item_info_for_model,
 )
-from lib.models import load_domain_models
+from lib.models import load_domain_models, predict_domains
 from lib.models import missing_models as compute_missing_models
 from lib.norms import load_norms
+from lib.parallelism import imago_workers
 from lib.provenance import add_provenance_args, build_provenance, relative_to_root
 from lib.provenance_checks import (
     verify_model_data_split_provenance as _verify_model_data_split_provenance,
@@ -347,11 +350,9 @@ def predict_single(
 
     predictions = {}
 
-    for domain, models in domain_models.items():
+    for domain, predictions_raw in predict_domains(domain_models, X, workers=1):
         # Get RAW SCORE predictions from models (1-5 scale)
-        q_lower_raw = float(models["q05"].predict(X)[0])
-        q_median_raw = float(models["q50"].predict(X)[0])
-        q_upper_raw = float(models["q95"].predict(X)[0])
+        q_lower_raw, q_median_raw, q_upper_raw = (float(q[0]) for q in predictions_raw)
 
         # Enforce monotonicity for stable raw-space CI width used in stopping.
         q_lower_raw, q_median_raw, q_upper_raw = sorted(
@@ -1106,6 +1107,24 @@ def simulate_single_respondent(
 # ---------------------------------------------------------------------------
 
 
+_worker_args: dict[str, Any] = {}
+
+
+def _init_worker(args: dict[str, Any], models_dir: Path | None) -> None:
+    """Each spawned process gets its own models and reusable single-row frame."""
+    global _worker_args
+    _worker_args = args
+    if models_dir is not None:
+        args["domain_models"] = load_domain_models(models_dir)
+    for models in args["domain_models"].values():
+        for model in models.values():
+            getattr(model, "estimator", model).set_params(n_jobs=1)
+
+
+def _simulate_row(row: tuple[dict, dict]) -> dict | None:
+    return simulate_single_respondent(*row, **_worker_args)
+
+
 def run_simulation(
     test_df: pd.DataFrame,
     domain_models: dict[str, dict[str, Any]],
@@ -1115,6 +1134,7 @@ def run_simulation(
     n_sample: int | None = None,
     seed: int = 42,
     norms: dict[str, dict[str, float]] | None = None,
+    models_dir: Path | None = None,
 ) -> list[dict]:
     """Run simulation on test dataset.
 
@@ -1178,45 +1198,52 @@ def run_simulation(
     pct_cols = [f"{d}_percentile" for d in DOMAINS]
     pct_arr = sample_df[pct_cols].values
 
-    results: list[dict] = []
+    def rows():
+        for values, pct_values in zip(response_arr, pct_arr, strict=True):
+            responses = {k: int(v) for k, v in zip(feature_names, values) if not np.isnan(v)}
+            percentiles = {k: float(v) for k, v in zip(pct_cols, pct_values) if not np.isnan(v)}
+            yield responses, percentiles
 
-    for row_i in tqdm(range(len(sample_df)), desc="Simulating respondents"):
-        # Extract true responses from pre-extracted numpy array
-        row_vals = response_arr[row_i]
-        true_responses: dict[str, int] = {}
-        for col_i, col in enumerate(feature_names):
-            val = row_vals[col_i]
-            if not np.isnan(val):
-                true_responses[col] = int(val)
-
-        # Extract true percentiles
-        true_percentiles: dict[str, float] = {}
-        pct_vals = pct_arr[row_i]
-        for col_i, col in enumerate(pct_cols):
-            val = pct_vals[col_i]
-            if not np.isnan(val):
-                true_percentiles[col] = float(val)
-
-        # Run simulation
-        result = simulate_single_respondent(
-            true_responses,
-            true_percentiles,
-            domain_models,
-            item_pool,
-            first_item_id,
-            feature_names,
-            config,
-            calibration_params=calibration_params,
-            inter_item_r_bars=inter_item_r_bars,
-            item_pool_dict=item_pool_dict,
-            X_reuse=X_reuse,
-            col_to_idx=col_to_idx,
-            domain_item_ranking=domain_item_ranking,
-            norms=norms_map,
-        )
-
-        if result is not None:
-            results.append(result)
+    args: dict[str, Any] = dict(
+        domain_models=domain_models,
+        item_pool=item_pool,
+        first_item_id=first_item_id,
+        feature_names=feature_names,
+        config=config,
+        calibration_params=calibration_params,
+        inter_item_r_bars=inter_item_r_bars,
+        item_pool_dict=item_pool_dict,
+        X_reuse=X_reuse,
+        col_to_idx=col_to_idx,
+        domain_item_ranking=domain_item_ranking,
+        norms=norms_map,
+    )
+    # Sample once in the parent. Ordered map keeps all reductions reproducible.
+    workers = min(imago_workers(), len(sample_df))
+    with tqdm(total=len(sample_df), desc="Simulating respondents") as progress:
+        results: list[dict] = []
+        if workers > 1:
+            log.info("Simulating with %d single-threaded processes", workers)
+            # Load in parallel instead of pickling the entire bundle for each spawn.
+            if models_dir is not None:
+                del args["domain_models"]
+            with ProcessPoolExecutor(
+                max_workers=workers,
+                mp_context=multiprocessing.get_context("spawn"),
+                initializer=_init_worker,
+                initargs=(args, models_dir),
+            ) as pool:
+                chunksize = max(1, len(sample_df) // (workers * 16))
+                for result in pool.map(_simulate_row, rows(), chunksize=chunksize):
+                    if result is not None:
+                        results.append(result)
+                    progress.update()
+        else:
+            for row in rows():
+                result = simulate_single_respondent(*row, **args)
+                if result is not None:
+                    results.append(result)
+                progress.update()
 
     if not results:
         raise ValueError(
@@ -1884,6 +1911,7 @@ def main() -> int:
         n_sample=args.n_sample,
         seed=args.seed,
         norms=norms_map,
+        models_dir=models_dir,
     )
 
     # Analyze results

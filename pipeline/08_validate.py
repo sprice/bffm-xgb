@@ -36,7 +36,7 @@ from lib.constants import (
     ITEM_COLUMNS,
 )
 from lib.item_info import load_item_info_for_model
-from lib.models import load_domain_models, missing_models
+from lib.models import load_domain_models, missing_models, predict_domains
 from lib.provenance import add_provenance_args, build_provenance, relative_to_root
 from lib.provenance_checks import (
     verify_model_data_split_provenance as _verify_model_data_split_provenance,
@@ -238,15 +238,13 @@ def _predict_all_domains(
             "Validation prediction requires complete domain targets. " + "; ".join(details)
         )
 
-    for domain, models in domain_models.items():
+    for domain, predictions_raw in predict_domains(domain_models, X):
         pct_col = f"{domain}_percentile"
         score_col = f"{domain}_score"
 
         y_true = y[pct_col].values
 
-        raw_q05 = models["q05"].predict(X)
-        raw_q50 = models["q50"].predict(X)
-        raw_q95 = models["q95"].predict(X)
+        raw_q05, raw_q50, raw_q95 = predictions_raw
 
         pct_q05 = raw_score_to_percentile(np.asarray(raw_q05, dtype=np.float64), domain)
         pct_q50 = raw_score_to_percentile(np.asarray(raw_q50, dtype=np.float64), domain)

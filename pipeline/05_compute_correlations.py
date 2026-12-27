@@ -17,7 +17,7 @@ from tqdm import tqdm
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PACKAGE_ROOT))
 
-from lib.constants import DOMAIN_LABELS, DOMAINS, ITEMS_PER_DOMAIN, REVERSE_KEYED
+from lib.constants import DOMAIN_LABELS, DOMAINS, ITEM_TEXTS, ITEMS_PER_DOMAIN, REVERSE_KEYED
 from lib.item_info import file_sha256
 from lib.mini_ipip import load_mini_ipip_mapping
 from lib.provenance import add_provenance_args, build_provenance, relative_to_root
@@ -35,60 +35,6 @@ ITEM_COLUMNS = [f"{d}{i}" for d in DOMAINS for i in range(1, ITEMS_PER_DOMAIN + 
 SCORE_COLUMNS = [f"{d}_score" for d in DOMAINS]
 
 REVERSE_KEYED_LOWER = {domain.lower(): items for domain, items in REVERSE_KEYED.items()}
-
-# Item text mapping (from IPIP-BFFM questions)
-ITEM_TEXTS = {
-    "ext1": "I am the life of the party.",
-    "ext2": "I don't talk a lot.",
-    "ext3": "I feel comfortable around people.",
-    "ext4": "I keep in the background.",
-    "ext5": "I start conversations.",
-    "ext6": "I have little to say.",
-    "ext7": "I talk to a lot of different people at parties.",
-    "ext8": "I don't like to draw attention to myself.",
-    "ext9": "I don't mind being the center of attention.",
-    "ext10": "I am quiet around strangers.",
-    "agr1": "I feel little concern for others.",
-    "agr2": "I am interested in people.",
-    "agr3": "I insult people.",
-    "agr4": "I sympathize with others' feelings.",
-    "agr5": "I am not interested in other people's problems.",
-    "agr6": "I have a soft heart.",
-    "agr7": "I am not really interested in others.",
-    "agr8": "I take time out for others.",
-    "agr9": "I feel others' emotions.",
-    "agr10": "I make people feel at ease.",
-    "csn1": "I am always prepared.",
-    "csn2": "I leave my belongings around.",
-    "csn3": "I pay attention to details.",
-    "csn4": "I make a mess of things.",
-    "csn5": "I get chores done right away.",
-    "csn6": "I often forget to put things back in their proper place.",
-    "csn7": "I like order.",
-    "csn8": "I shirk my duties.",
-    "csn9": "I follow a schedule.",
-    "csn10": "I am exacting in my work.",
-    "est1": "I get stressed out easily.",
-    "est2": "I am relaxed most of the time.",
-    "est3": "I worry about things.",
-    "est4": "I seldom feel blue.",
-    "est5": "I am easily disturbed.",
-    "est6": "I get upset easily.",
-    "est7": "I change my mood a lot.",
-    "est8": "I have frequent mood swings.",
-    "est9": "I get irritated easily.",
-    "est10": "I often feel blue.",
-    "opn1": "I have a rich vocabulary.",
-    "opn2": "I have difficulty understanding abstract ideas.",
-    "opn3": "I have a vivid imagination.",
-    "opn4": "I am not interested in abstract ideas.",
-    "opn5": "I have excellent ideas.",
-    "opn6": "I do not have a good imagination.",
-    "opn7": "I am quick to understand things.",
-    "opn8": "I use difficult words.",
-    "opn9": "I spend time reflecting on things.",
-    "opn10": "I am full of ideas.",
-}
 
 
 # ---------------------------------------------------------------------------

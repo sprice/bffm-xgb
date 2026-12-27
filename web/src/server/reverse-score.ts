@@ -21,10 +21,22 @@ const REVERSE_KEYED_ITEMS = new Set([
   "opn2", "opn4", "opn6",
 ]);
 
+// Keep the server form in sync with the client mapping via the canonical fixture.
+// Production serves the built server without the training artifacts directory.
+const MINI_IPIP = new Set([
+  "ext1", "ext7", "ext2", "ext4", "agr4", "agr9", "agr7", "agr5",
+  "csn5", "csn7", "csn6", "csn4", "est8", "est6", "est2", "est4",
+  "opn3", "opn2", "opn4", "opn6",
+]);
+
+export function isMiniIpip(keys: string[]): boolean {
+  return keys.length === MINI_IPIP.size && [...MINI_IPIP].every(key => keys.includes(key));
+}
+
 export function reverseScore(
   responses: Record<string, number>
 ): Record<string, number> {
-  const result: Record<string, number> = {};
+  const result: Record<string, number> = Object.create(null);
   for (const [key, value] of Object.entries(responses)) {
     result[key] = REVERSE_KEYED_ITEMS.has(key) ? 6 - value : value;
   }

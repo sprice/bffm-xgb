@@ -5149,34 +5149,14 @@ def test_notes_section_generators_match_template_markers() -> None:
 
 @pytest.mark.skipif(
     os.environ.get("BFFM_STRICT_DRIFT") != "1",
-    reason=(
-        "Strict generated-document drift is checked in Part D after the re-run "
-        "regenerates the committed docs; the committed notes/NOTES.md is "
-        "disclosed-stale (pre-canonical_v1) until then. Set BFFM_STRICT_DRIFT=1 to run."
-    ),
+    reason="Set BFFM_STRICT_DRIFT=1 to check the historical research notes.",
 )
 def test_notes_md_has_no_drift_from_generators() -> None:
-    """Part-D gate: regenerating NOTES.md from the committed template + artifacts
-    must reproduce the committed notes/NOTES.md byte-for-byte (no stale sections)."""
+    """Check both generated sections and inline placeholders against the release."""
     notes = _load_paper_module("generate_notes_data.py")
-    # Regenerate the SAME way the committed NOTES.md was produced: a reference-only
-    # bundle (research_summary provenance.reference_only) must be rendered with the
-    # cross-variant sections scoped to the reference variant, else the ablation
-    # generators KeyError on the absent variants. Matches `make notes REFERENCE_ONLY=1`.
     summary = notes.load_research_summary()
-    if summary.get("provenance", {}).get("reference_only"):
-        notes._ACTIVE_VARIANT_ORDER = [notes.REFERENCE_VARIANT]
-    template = notes.NOTES_TEMPLATE_PATH.read_text()
-    regenerated = template
-    for name, gen_fn in notes.SECTION_GENERATORS.items():
-        pattern = rf"(<!-- BEGIN:{name} -->\n).*?(\n<!-- END:{name} -->)"
-        if re.search(pattern, regenerated, flags=re.DOTALL):
-            regenerated = re.sub(
-                pattern, rf"\g<1>{gen_fn()}\g<2>", regenerated, flags=re.DOTALL
-            )
-    assert regenerated == notes.NOTES_PATH.read_text(), (
-        "notes/NOTES.md drifted from its generators — run `make notes`."
-    )
+    reference_only = bool(summary.get("provenance", {}).get("reference_only"))
+    notes.update_notes(reference_only=reference_only, check=True)
 
 
 def test_train_main_fails_closed_when_locked_params_lack_provenance(

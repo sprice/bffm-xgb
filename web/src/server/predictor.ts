@@ -53,14 +53,18 @@ export interface DomainResult {
 export type PredictionResult = Record<Domain, DomainResult>;
 
 interface CalibrationDomain {
-  observed_coverage: number;
+  observed_coverage?: number;
   scale_factor: number;
 }
 
 interface ModelConfig {
+  model_name?: string;
   domains: string[];
   model_file: string;
-  outputs: string[];
+  model_sha256?: string;
+  outputs?: string[];
+  output?: { columns?: string[] };
+  interval_scales?: Record<"mini_ipip" | "bffm_50", Record<string, number>>;
   input: { feature_names: string[] };
   norms: Record<string, { mean: number; sd: number }>;
   calibration?: Record<string, Record<string, CalibrationDomain>>;
@@ -80,15 +84,31 @@ export function calibrationRegime(responses: Float32Array): string {
   return nAnswered >= FULL_REGIME_MIN_ANSWERED ? "full_50" : "sparse_20_balanced";
 }
 
+export function imagoCalibration(scales: ModelConfig["interval_scales"]) {
+  function byDomain(form: "mini_ipip" | "bffm_50") {
+    return Object.fromEntries(DOMAINS.map(domain => {
+      const scale = scales?.[form]?.[domain];
+      if (typeof scale !== "number" || !Number.isFinite(scale) || scale <= 0) {
+        throw new Error(`Missing or invalid Imago scale for ${form}/${domain}`);
+      }
+      return [domain, { scale_factor: scale }];
+    }));
+  }
+  return { sparse_20_balanced: byDomain("mini_ipip"), full_50: byDomain("bffm_50") };
+}
+
 export class IPIPBFFMPredictor {
   private session!: ort.InferenceSession;
   private config: ModelConfig;
   private featureIndex: Map<string, number>;
-  private outputNames: string[];
+
+  get isImago(): boolean {
+    // Accepted studies from before the rename have immutable export metadata.
+    return this.config.model_name === "imago" || this.config.model_name === "compact-xgboost";
+  }
 
   private constructor(config: ModelConfig) {
     this.config = config;
-    this.outputNames = config.outputs;
     this.featureIndex = new Map(
       config.input.feature_names.map((name, i) => [name, i])
     );
@@ -100,11 +120,34 @@ export class IPIPBFFMPredictor {
       readFileSync(configPath, "utf-8")
     );
 
+    const modelPath = join(modelDir, config.model_file);
+    let verifiedModel: Uint8Array | undefined;
+    if (config.model_name === "imago" && !config.outputs) {
+      const features = DOMAINS.flatMap(d => Array.from({ length: 10 }, (_, i) => d + (i + 1)));
+      if (JSON.stringify(config.input.feature_names) !== JSON.stringify(features)) {
+        throw new Error("Unexpected Imago feature order");
+      }
+      for (const d of DOMAINS) {
+        const norm = config.norms[d];
+        if (!Number.isFinite(norm?.mean) || !Number.isFinite(norm?.sd) || norm.sd <= 0) {
+          throw new Error(`Invalid Imago norms for ${d}`);
+        }
+      }
+      // Standalone releases store the same interval adjustments by form.
+      const columns = DOMAINS.flatMap(d => QUANTILES.map(q => `${d}_${q}`));
+      if (JSON.stringify(config.output?.columns) !== JSON.stringify(columns)) {
+        throw new Error("Unexpected Imago output columns");
+      }
+      config.calibration = imagoCalibration(config.interval_scales);
+      if (!config.model_sha256) throw new Error("Missing Imago model checksum");
+      verifiedModel = verifySha256(modelPath, config.model_sha256);
+    }
+
     const predictor = new IPIPBFFMPredictor(config);
-    predictor.session = await ort.InferenceSession.create(
-      join(modelDir, config.model_file),
-      SESSION_OPTIONS
-    );
+    // Use the verified bytes even if packaging replaces the directory during startup.
+    predictor.session = verifiedModel
+      ? await ort.InferenceSession.create(verifiedModel, SESSION_OPTIONS)
+      : await ort.InferenceSession.create(modelPath, SESSION_OPTIONS);
 
     return predictor;
   }
@@ -209,7 +252,7 @@ export class IPIPBFFMPredictor {
   }
 }
 
-function verifySha256(filePath: string, expectedSha256: string): void {
+function verifySha256(filePath: string, expectedSha256: string): Uint8Array {
   const data = readFileSync(filePath);
   const actual = createHash("sha256").update(data).digest("hex");
   if (actual !== expectedSha256) {
@@ -217,6 +260,7 @@ function verifySha256(filePath: string, expectedSha256: string): void {
       `Integrity check failed for ${filePath}: expected sha256=${expectedSha256}, got ${actual}`
     );
   }
+  return data;
 }
 
 /**

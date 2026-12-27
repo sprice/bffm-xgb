@@ -299,6 +299,20 @@ class TestRespondentBootstrapMultiDomain:
             }
         return data
 
+    def test_parallel_matches_serial(self, multi_domain_data, monkeypatch):
+        data = {
+            d: {k: np.tile(v, 100) for k, v in columns.items()}
+            for d, columns in multi_domain_data.items()
+        }
+
+        def run(workers):
+            monkeypatch.setenv("BFFM_IMAGO_WORKERS", str(workers))
+            return respondent_bootstrap_multi_domain(
+                data, list(data), _pct_fn, _raw_fn, n_bootstrap=12, seed=42
+            )
+
+        assert run(3) == run(1)
+
     def test_returns_expected_structure(self, multi_domain_data):
         result = respondent_bootstrap_multi_domain(
             multi_domain_data, ["ext", "agr"],

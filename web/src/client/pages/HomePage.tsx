@@ -64,7 +64,7 @@ export function HomePage() {
           Mini-IPIP compress the assessment to 20 items.
         </p>
 
-        <h2 className="mt-16 text-text text-3xl">BFFM-XGB ML Model</h2>
+        <h2 className="mt-16 text-text text-3xl">From BFFM-XGB to Imago</h2>
         <p>
           This project started when I read a{" "}
           <a
@@ -88,6 +88,15 @@ export function HomePage() {
           reproducing your full 50-item Big Five scores from just 20 fixed
           questions, with an estimated range that shows where the uncertainty
           actually is.
+        </p>
+
+        <p>
+          Imago is the Big Five model developed for{" "}
+          <a href="https://superfive.co" className="text-primary hover:underline">
+            Superfive
+          </a>
+          . The standalone release supports the 20-question Mini-IPIP,
+          an adaptive 25-question assessment and the full 50-question inventory.
         </p>
 
         <p>

@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ITEMS } from "../items";
 import type { Item, Likert } from "../types";
 
-const STORAGE_KEY = "bffm-session-mini-ipip-v1";
-const RESULTS_KEY = "bffm-results";
+// A saved result hash contains percentiles only, with no questionnaire ID.
+const FORM_VERSION = "mini-ipip-v1";
+const STORAGE_KEY = `bffm-session-${FORM_VERSION}`;
+const RESULTS_KEY = `bffm-results-${FORM_VERSION}`;
 
 let sessionCleared = false;
 

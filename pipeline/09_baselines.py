@@ -49,6 +49,7 @@ from scipy import stats
 from tqdm import tqdm
 
 from lib.bootstrap import (
+    bootstrap_map,
     bootstrap_metric_deltas,
     respondent_bootstrap_multi_domain,
     vectorized_pearsonr_bootstrap,
@@ -64,7 +65,7 @@ from lib.item_info import (
     load_item_info_for_model,
 )
 from lib.mini_ipip import flatten_mini_ipip_items, load_mini_ipip_mapping
-from lib.models import load_domain_models, missing_models
+from lib.models import load_domain_models, missing_models, predict_domains
 from lib.norms import load_mini_ipip_norms
 from lib.provenance import add_provenance_args, build_provenance, relative_to_root
 from lib.provenance_checks import (
@@ -386,15 +387,13 @@ def _predict_all_domains(
             "Baseline prediction requires complete domain targets. " + "; ".join(details)
         )
 
-    for domain, models in domain_models.items():
+    for domain, predictions_raw in predict_domains(domain_models, X_df):
         pct_col = f"{domain}_percentile"
         score_col = f"{domain}_score"
 
         y_true = y_test[pct_col].values
 
-        raw_q05 = models["q05"].predict(X_df)
-        raw_q50 = models["q50"].predict(X_df)
-        raw_q95 = models["q95"].predict(X_df)
+        raw_q05, raw_q50, raw_q95 = predictions_raw
 
         pct_q05 = raw_score_to_percentile(np.asarray(raw_q05, dtype=np.float64), domain)
         pct_q50 = raw_score_to_percentile(np.asarray(raw_q50, dtype=np.float64), domain)
@@ -841,8 +840,8 @@ def _evaluate_random_aggregated(
             all_idx = rng.integers(0, n_respondents, size=(n_bootstrap, n_respondents))
 
             boot_metrics: dict[str, list[float]] = {k: [] for k in metric_keys}
-            for i in range(n_bootstrap):
-                idx = all_idx[i]
+
+            def seed_metrics_for_sample(idx):
                 boot_seed_points = []
                 for per_seed in all_seed_predictions:
                     valid_domains = [d for d in DOMAINS if d in per_seed]
@@ -851,6 +850,9 @@ def _evaluate_random_aggregated(
                     al = np.concatenate([per_seed[d]["lower"][idx] for d in valid_domains])
                     au = np.concatenate([per_seed[d]["upper"][idx] for d in valid_domains])
                     boot_seed_points.append(_compute_metrics(at, ap, al, au))
+                return boot_seed_points
+
+            for boot_seed_points in bootstrap_map(seed_metrics_for_sample, all_idx):
                 for k in metric_keys:
                     boot_metrics[k].append(float(np.mean([m[k] for m in boot_seed_points])))
 
@@ -1305,8 +1307,7 @@ def _run_ml_vs_averaging_comparison(
                 boot_delta_r: list[float] = []
                 boot_delta_mae: list[float] = []
 
-                for b_idx in range(n_bootstrap):
-                    idx = all_boot_idx[b_idx]
+                def paired_deltas(idx):
                     # ML
                     ml_true_b = np.concatenate(
                         [per_domain_preds[d]["true"][idx] for d in active_domains]
@@ -1335,8 +1336,11 @@ def _run_ml_vs_averaging_comparison(
                     )
                     avg_mae_b = float(np.mean(np.abs(avg_true_b - avg_pred_b)))
 
-                    boot_delta_r.append(float(ml_r_b - avg_r_b))
-                    boot_delta_mae.append(float(ml_mae_b - avg_mae_b))
+                    return float(ml_r_b - avg_r_b), float(ml_mae_b - avg_mae_b)
+
+                for dr, dmae in bootstrap_map(paired_deltas, all_boot_idx):
+                    boot_delta_r.append(dr)
+                    boot_delta_mae.append(dmae)
 
                 arr_r = np.array(boot_delta_r)
                 arr_mae = np.array(boot_delta_mae)

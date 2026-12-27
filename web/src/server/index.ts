@@ -7,7 +7,7 @@ import { extname, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { getPredictor, isPredictorReady } from "./predictor.js";
 import { isNavigationRequest } from "./route-guards.js";
-import { reverseScore } from "./reverse-score.js";
+import { isMiniIpip, reverseScore } from "./reverse-score.js";
 
 export const app = new Hono();
 const appRoot = resolve(import.meta.dirname, "..", "..");
@@ -41,9 +41,11 @@ async function serveClientFile(pathname: string): Promise<Response | null> {
   }
 }
 
-app.get("/api/health", (c) =>
-  c.json({ status: isPredictorReady() ? "ok" : "loading" })
-);
+app.get("/api/health", async (c) => {
+  if (!isPredictorReady()) return c.json({ status: "loading" });
+  const predictor = await getPredictor();
+  return c.json({ status: "ok", model: predictor.isImago ? "imago" : undefined });
+});
 
 app.post("/api/predict", bodyLimit({ maxSize: 4 * 1024 }), async (c) => {
   if (!isPredictorReady()) {
@@ -70,8 +72,16 @@ app.post("/api/predict", bodyLimit({ maxSize: 4 * 1024 }), async (c) => {
       return c.json({ error: "responses must not be empty" }, 400);
     }
 
-    const scored = reverseScore(body.responses);
+    // Validate before subtraction can coerce strings or booleans to numbers.
+    if (Object.values(body.responses).some(v => !Number.isInteger(v) || v < 1 || v > 5)) {
+      return c.json({ error: "Responses must be integers from 1 to 5" }, 400);
+    }
     const predictor = await getPredictor();
+    // The predictor checks all keys against the 50 recognized features.
+    if (predictor.isImago && keys.length !== 50 && !isMiniIpip(keys)) {
+      return c.json({ error: "Supply the 20 Mini-IPIP answers or all 50 answers" }, 400);
+    }
+    const scored = reverseScore(body.responses);
     const results = await predictor.predict(scored);
 
     return c.json({ results });

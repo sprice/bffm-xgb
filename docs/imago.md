@@ -1,4 +1,4 @@
-# Compact XGBoost on a Mac
+# Training Imago by Superfive on a Mac
 
 The experiment asks how well a single small ONNX file recovers five ten-item
 IPIP-BFFM scores from the [Mini-IPIP](https://ipip.ori.org/MiniIPIPKey.htm).
@@ -6,9 +6,11 @@ The 20 prompts and reverse keys live in [the mapping](../artifacts/mini_ipip_map
 The fourth output follows the longer inventory's Emotional Stability direction,
 opposite to Neuroticism. Each person supplies four answers per trait.
 
+For packaging a completed study, see the [release guide](imago-release.md).
+
 ## Start the run
 
-Use a normal Git checkout of `compact-xgboost` with Apple command-line tools
+Use a Git checkout of this project with Apple command-line tools
 (Git and Make), uv, Node.js 22.12+ with npm, and the OpenMP runtime. With
 Homebrew the packages are `uv`, `node` and `libomp`. Keep at least 8 GiB
 free, preferably more for repeat runs. Plug in the laptop, leave the lid
@@ -18,30 +20,38 @@ the study. Network access is needed for dependencies and the OSPP download.
 From the repository root run
 
 ```sh
-make all
+make all-imago
 ```
 
-This is a fresh study every time. Budget at least a day and potentially several.
+This starts a fresh study every time. Allow several hours or longer, depending on your hardware.
 The command installs locked Python dependencies, checks native imports,
 builds both JavaScript packages from their lockfiles, runs synthetic runtime
 tests, downloads and checks the pinned archive, then runs the research stages.
-It leaves one CPU thread free when possible and limits domain concurrency using
-installed memory. Folds and search trials run serially. Nothing is uploaded.
+The runner budgets all logical CPUs and limits concurrent jobs by installed memory.
+On a 10-core Mac with 16 GiB, tuning and training fit five traits concurrently
+with two XGBoost threads each. Trials stay in sequence so the sampler sees each
+result before choosing the next trial. Cross-validation runs one fold at a time
+to limit memory use. Large bootstrap samples, simulated respondents and ONNX
+batches run in parallel. Downloads and some preparation and export steps may
+use fewer cores. Nothing is uploaded.
 
 Keep the checkout, Python environment and tool versions unchanged until completion.
 In a second terminal you can inspect progress with
 
 ```sh
-make status
+make status-imago
 tail -f .compact/current/run.log
 ```
 
-After an interruption, use `make resume` in that checkout. It rechecks the
+After an interruption, use `make resume-imago` in that checkout. It rechecks the
 environment, source snapshot and completed outputs. It can reuse completed
 Optuna trials, fitted predictors, complete folds and stress-test blocks.
-Other interrupted stages restart from their beginning. Resumed Optuna proposals
-can differ from uninterrupted ones. A mismatch stops recovery. Leave that run
-intact for inspection and use `make all` for a separate experiment.
+Missing or damaged intermediate predictors, fold scores and stress blocks are
+recomputed. Other interrupted stages restart from their beginning. A resumed
+search seeds Optuna with 42 plus the completed trial count to avoid replaying
+the same startup proposals. The seed is recorded in the trial CSV. A change
+to the inputs or completed stage outputs stops recovery. Leave that run intact
+for inspection and use `make all-imago` for a separate experiment.
 
 ## Read the result
 
@@ -55,13 +65,13 @@ intact for inspection and use `make all` for a separate experiment.
 - **reports/accepted/** points to the last passing bundle. Copy the directory
   contents together, including `model.onnx` and `config.json`. To try it locally
   from the repository root after a pass, run
-  `MODEL_DIR="$PWD/reports/accepted" npm --prefix .compact/current/web run dev`.
+  `MODEL_DIR="$PWD/reports/accepted" npm --prefix web run dev`.
 - **.compact/current/output/reference/** holds the current candidate even on a
   threshold miss. The links point inside `.compact/`. Preserve their targets.
 
 A threshold miss or failed wrapper check returns a nonzero exit **after**
 writing a diagnostic report and keeps the previous passing bundle. A process,
-integrity or export error may stop earlier. Check `make status` and the log
+integrity or export error may stop earlier. Check `make status-imago` and the log
 before assuming that `reports/latest` belongs to a new attempt.
 
 ## What the study holds fixed
@@ -72,7 +82,7 @@ computed norms with the historical lock. It also requires the canonical split
 signature to match for acceptance. This signature hashes the Parquet files, so
 a serialization change can fail the check even with identical respondent IDs.
 
-The [configuration](../configs/compact.yaml) overrides the shared defaults.
+The [configuration](../configs/imago.yaml) overrides the shared defaults.
 Training masks use 30% balanced 10–20, 25% exact Mini-IPIP, 20% balanced
 21–35, 15% balanced 36–50 and 10% imbalanced cases. Training uses three
 augmentation passes after setting aside respondents for early stopping.
@@ -95,7 +105,7 @@ augmentation passes after setting aside respondents for early stopping.
 4. Stages 08–12 retain full and sparse validation, averaging and item-selection
    comparisons, paired respondent bootstraps, the 5,000-person adaptive
    simulation, ONNX export, figures and provenance checks. The study skips
-   ablation fits and publishing. `make historical-all` is the separate earlier
+   ablation fits and publishing. `make all` is the separate earlier
    workflow and writes into the historical artifact directories.
 5. The exported graph accepts 50 keyed float32 columns, using NaN for unknowns.
    The graph includes any selected feature calculations and returns 15 raw

@@ -291,7 +291,7 @@ def parse_args() -> argparse.Namespace:
             "bundles. The reference bundle is still validated (fail-closed preserved)."
         ),
     )
-    parser.add_argument("--compact", action="store_true", help="Use the compact reference config")
+    parser.add_argument("--imago", action="store_true", help="Use the Imago reference config")
     return parser.parse_args()
 
 
@@ -310,10 +310,10 @@ def main() -> int:
     # tree is not held to (and --strict does not abort on) the absent ablations.
     variants_registry = reference_only_variants() if args.reference_only else VARIANTS
 
-    if getattr(args, "compact", False):
+    if getattr(args, "imago", False):
         if not args.reference_only:
-            raise ValueError("--compact requires --reference-only")
-        variants_registry["reference"] = dict(variants_registry["reference"], config="configs/compact.yaml")
+            raise ValueError("--imago requires --reference-only")
+        variants_registry["reference"] = dict(variants_registry["reference"], config="configs/imago.yaml")
 
     for variant, meta in variants_registry.items():
         summary, loaded = _collect_variant_summary(

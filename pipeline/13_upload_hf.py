@@ -12,6 +12,9 @@ import json
 import logging
 
 from lib.constants import DOMAINS, QUANTILE_NAME_LIST
+from lib.imago_identity import LEGACY_REPO, STANDALONE_DIRS
+from lib.imago_identity import MODEL_ID as IMAGO_ID
+from lib.imago_identity import REPO as IMAGO_REPO
 from lib.provenance import file_sha256
 
 logging.basicConfig(
@@ -49,6 +52,9 @@ def _validate_output_bundle(output_dir: Path) -> list[Path]:
         config = json.load(f)
     if not isinstance(config, dict):
         raise ValueError("output/config.json must be a JSON object.")
+
+    if config.get("model_name") in {IMAGO_ID, "compact-xgboost"}:
+        raise ValueError("Package an accepted Imago study with make package-imago")
 
     # Cross-check provenance.json export fields against config.json provenance
     export_block = prov_doc.get("export", {})
@@ -137,6 +143,8 @@ def _discover_variants(output_dir: Path) -> list[tuple[str, Path]]:
     # Scan for variant subdirectories first
     variants = []
     for child in sorted(output_dir.iterdir()):
+        if child.name.lower() in STANDALONE_DIRS:  # Standalone release with its own card and uploader.
+            continue
         if child.is_dir() and (child / "config.json").is_file():
             variants.append((child.name, child))
 
@@ -231,25 +239,13 @@ def main():
         sys.exit(1)
     args.repo_id = repo_id
 
-    api = HfApi(token=token)
-
-    # Create repo (optionally reset to clear commit history)
-    if args.reset:
-        log.info("Resetting repo: %s (deleting and recreating)", args.repo_id)
-        try:
-            api.delete_repo(repo_id=args.repo_id)
-        except Exception as exc:
-            log.info("delete_repo skipped (repo may not exist yet): %s", exc)
-    log.info("Creating/updating repo: %s", args.repo_id)
-    api.create_repo(repo_id=args.repo_id, exist_ok=True, private=args.private)
-
-    # Upload to a non-default branch when requested (created if absent). This lets
-    # a release be staged/validated on e.g. `next` before promoting it to main.
-    if args.revision:
-        log.info("Targeting branch (revision): %s (creating if absent)", args.revision)
-        api.create_branch(repo_id=args.repo_id, branch=args.revision, exist_ok=True)
-
     output_dir = _resolve_output_dir(args.output_dir)
+
+    if (
+        repo_id.lower() in {IMAGO_ID, IMAGO_REPO, LEGACY_REPO, "shawnprice/bffm-xgb-compact"}
+        or (output_dir / (args.variant or "")).resolve().name.lower() in STANDALONE_DIRS
+    ):
+        parser.error("Use make upload-hf-imago for the standalone Imago model")
 
     upload_manifest: list[tuple[Path, str]]
     if args.variant:
@@ -302,6 +298,25 @@ def main():
             + ", ".join(name for name, _ in variants)
         )
         log.info("Uploading %d files from %d variant(s)", len(upload_manifest), len(variants))
+
+    api = HfApi(token=token)
+
+    # Create repo (optionally reset to clear commit history)
+    if args.reset:
+        log.info("Resetting repo: %s (deleting and recreating)", args.repo_id)
+        try:
+            api.delete_repo(repo_id=args.repo_id)
+        except Exception as exc:
+            log.info("delete_repo skipped (repo may not exist yet): %s", exc)
+    log.info("Creating/updating repo: %s", args.repo_id)
+    api.create_repo(repo_id=args.repo_id, exist_ok=True, private=args.private)
+
+    # Upload to a non-default branch when requested (created if absent). This lets
+    # a release be staged/validated on e.g. `next` before promoting it to main.
+    if args.revision:
+        log.info("Targeting branch (revision): %s (creating if absent)", args.revision)
+        api.create_branch(repo_id=args.repo_id, branch=args.revision, exist_ok=True)
+
     # Atomic commit (both modes): add the bundle's files AND delete anything
     # stale, so the repo mirrors the local output bundle exactly. Without the
     # delete pass a removed variant (e.g. an old ablation) or a previous

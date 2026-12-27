@@ -6,10 +6,10 @@ import { ITEMS } from "../client/items";
  * to catch TypeScript/build errors; this exercises the deployed surface.
  */
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeAll, vi } from "vitest";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 // Point the predictor at the committed fixture BEFORE importing the server.
@@ -43,7 +43,9 @@ describe.skipIf(!HAS_MODEL)("Hono API integration", () => {
   it("GET /api/health → 200 ok once loaded", async () => {
     const res = await app.request("/api/health");
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ status: "ok" });
+    const config = JSON.parse(readFileSync(resolve(process.env.MODEL_DIR!, "config.json"), "utf8"));
+    const imago = ["imago", "compact-xgboost"].includes(config.model_name);
+    expect(await res.json()).toEqual(imago ? { status: "ok", model: "imago" } : { status: "ok" });
   });
 
   it("POST /api/predict → 200 with five-domain results", async () => {
@@ -65,6 +67,34 @@ describe.skipIf(!HAS_MODEL)("Hono API integration", () => {
         expect(p[q]).toBeGreaterThanOrEqual(0);
         expect(p[q]).toBeLessThanOrEqual(100);
       }
+    }
+  });
+
+  it.each([true, "3", 2.5, [3]])("rejects invalid raw answers before reverse scoring (%j)", async value => {
+    const res = await app.request("/api/predict", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ responses: { ...RESPONSES, ext2: value } }),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("rejects incomplete and substituted items on Imago", async () => {
+    // Exercise the Imago request contract even with the synthetic CI model.
+    const { getPredictor } = await import("./predictor.js");
+    const label = vi.spyOn(await getPredictor(), "isImago", "get").mockReturnValue(true);
+    try {
+      const { ext1, ...remaining } = RESPONSES;
+      for (const responses of [remaining, { ...remaining, ext3: ext1 }]) {
+        const res = await app.request("/api/predict", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ responses }),
+        });
+        expect(res.status).toBe(400);
+      }
+    } finally {
+      label.mockRestore();
     }
   });
 

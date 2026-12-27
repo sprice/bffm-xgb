@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 import os
-from typing import Any
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, TypeVar
+
+T = TypeVar("T")
+R = TypeVar("R")
 
 XGB_N_JOBS_ENV = "BFFM_XGB_N_JOBS"
 
@@ -47,3 +52,21 @@ def resolve_default_xgb_n_jobs(
         return 1, "cpu_count_invalid"
     return int(cpu_count), "cpu_count"
 
+
+def imago_domains() -> int:
+    """Maximum simultaneous domain fits or predictions in the Imago runner."""
+    return coerce_positive_int(os.getenv("BFFM_IMAGO_DOMAINS", "1"), label="BFFM_IMAGO_DOMAINS")
+
+
+def imago_workers() -> int:
+    """CPU budget for independent evaluation jobs in the Imago runner."""
+    return coerce_positive_int(os.getenv("BFFM_IMAGO_WORKERS", "1"), label="BFFM_IMAGO_WORKERS")
+
+
+def ordered_map(fn: Callable[[T], R], items: Iterable[T], workers: int) -> Iterator[R]:
+    """Share read-only arrays between workers and collect results in input order."""
+    if workers == 1:
+        yield from map(fn, items)
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            yield from pool.map(fn, items)

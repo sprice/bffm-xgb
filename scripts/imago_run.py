@@ -16,8 +16,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from lib.compact import atomic_json, sha
 from lib.config import load_config_with_base
+from lib.constants import DOMAIN_CSV_TO_INTERNAL, ITEM_TEXTS, REVERSE_KEYED
+from lib.imago import atomic_json, sha
+from lib.mini_ipip import flatten_mini_ipip_items, load_mini_ipip_mapping
 
 STORE = ROOT / ".compact"
 DATA = "data/processed/canonical_v1"
@@ -33,10 +35,14 @@ def read(path):
 
 def link(target, dest):
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_name(dest.name + ".new")
-    tmp.unlink(missing_ok=True)
+    if dest.exists() and not dest.is_symlink():
+        raise RuntimeError(f"Refusing to replace a non-link at {dest}")
+    tmp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex}")
     tmp.symlink_to(os.path.relpath(target, dest.parent))
-    tmp.replace(dest)
+    try:
+        tmp.replace(dest)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def inputs():
@@ -66,8 +72,27 @@ def inputs():
         .decode()
         .split("\0")
     )
+    # Include the training sources even in a checkout with unstaged renames.
+    # Never sweep arbitrary untracked files into a study.
+    required = {
+        "configs/imago.yaml",
+        "lib/imago.py",
+        "lib/imago_identity.py",
+        "lib/imago_search.py",
+        "scripts/imago_run.py",
+        "scripts/imago_evidence.py",
+    }
     # web/model is a tracked symlink to the historical release directory.
-    return {f: sha(ROOT / f) for f in tracked if f and f != "web/model"}
+    sources = {f for f in tracked if f and f != "web/model" and (ROOT / f).is_file()}
+    return {f: sha(ROOT / f) for f in sorted(sources | required)}
+
+
+def cpu_plan(cores: int, memory: int) -> dict[str, int]:
+    # The augmented feature matrix is shared. Reserve 6 GiB for the OS,
+    # shared data and Python, then budget 2 GiB per fit or 1 GiB per evaluator.
+    spare_gib = max(1, memory // 2**30 - 6)
+    domains = min(5, cores, max(1, spare_gib // 2))
+    return dict(threads=cores, domains=domains, workers=min(cores, spare_gib))
 
 
 def resources():
@@ -76,12 +101,9 @@ def resources():
         memory = int(subprocess.check_output(["sysctl", "-n", "hw.memsize"]))
     else:
         memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-    threads = max(1, cores - 1)
-    domains = min(5, max(1, threads // 2), max(1, (memory // 2**30 - 6) // 4))
     return dict(
         cores=cores,
-        threads=threads,
-        domains=domains,
+        **cpu_plan(cores, memory),
         memory=memory,
         python=platform.python_version(),
         platform=platform.platform(),
@@ -92,10 +114,33 @@ def resources():
     )
 
 
+def check_form():
+    path = ROOT / "artifacts/mini_ipip_mapping.json"
+    mapping = load_mini_ipip_mapping(path)
+    items = read(path)["items"]
+    canonical = read(ROOT / "tests/fixtures/golden/canonical_items.json")
+    ids = flatten_mini_ipip_items(mapping)
+    if ids != [item["id"] for item in items] or ids != canonical["mini_ipip_20"]:
+        raise ValueError("Mini-IPIP training, questionnaire and fixture items disagree")
+    reverse = {
+        f"{DOMAIN_CSV_TO_INTERNAL[domain]}{number}"
+        for domain, numbers in REVERSE_KEYED.items()
+        for number in numbers
+    }
+    for item in items:
+        key = item["id"]
+        if item.get("text") != ITEM_TEXTS[key]:
+            raise ValueError(f"Mini-IPIP prompt mismatch for {key}")
+        expected = key in reverse
+        if item["reverse_keyed"] != expected or canonical["reverse_keyed"][key] != expected:
+            raise ValueError(f"Mini-IPIP reverse scoring mismatch for {key}")
+
+
 def preflight():
+    check_form()
     for tool in ["node", "npm", "git"]:
         if not shutil.which(tool):
-            raise RuntimeError(f"Missing {tool}. See docs/compact.md for prerequisites.")
+            raise RuntimeError(f"Missing {tool}. See docs/imago.md for prerequisites.")
     env = resources()
     if tuple(map(int, str(env["node"]).lstrip("v").split(".")[:2])) < (22, 12):
         raise RuntimeError("Use Node.js 22.12 or newer")
@@ -136,7 +181,7 @@ def setup_js(base):
 
 def plan(env, policy):
     cpu = ["--n-jobs", str(env["threads"])]
-    config = ["--config", "configs/compact.yaml", "--data-dir", DATA]
+    config = ["--config", "configs/imago.yaml", "--data-dir", DATA]
     pred = ["--model-dir", MODEL, "--data-dir", DATA, "--artifacts-dir", EVAL]
 
     def stage(name, *args):
@@ -227,7 +272,7 @@ def plan(env, policy):
         ),
         (
             "summary",
-            [PY, "scripts/build_research_summary.py", "--strict", "--reference-only", "--compact"],
+            [PY, "scripts/build_research_summary.py", "--strict", "--reference-only", "--imago"],
             ["artifacts/research_summary.json"],
         ),
         (
@@ -242,7 +287,7 @@ def plan(env, policy):
         ),
         (
             "validation-study",
-            [PY, "scripts/compact_evidence.py", "score"],
+            [PY, "scripts/imago_evidence.py", "score"],
             [
                 "analysis/scores.json",
                 "runtime/golden_vectors.json",
@@ -251,7 +296,7 @@ def plan(env, policy):
                 "runtime/canonical_items.json",
             ],
         ),
-        ("stress", [PY, "scripts/compact_evidence.py", "stress"], ["analysis/stress.json"]),
+        ("stress", [PY, "scripts/imago_evidence.py", "stress"], ["analysis/stress.json"]),
         ("python", [PY, "-m", "pytest", "python/test_inference.py", "-q"], []),
         ("typescript", ["npm", "--prefix", "typescript", "test"], []),
         ("web", ["npm", "--prefix", "web", "test", "--", "src/server"], []),
@@ -267,6 +312,12 @@ def fingerprints(base, patterns):
         for p in paths:
             hashes[str(p.relative_to(base))] = sha(p)
     return hashes
+
+
+def verify_outputs(base, state):
+    for label, finished in state["done"].items():
+        if fingerprints(base, finished["files"]) != finished["files"]:
+            raise RuntimeError(f"Output changed after {label}. Refusing unsafe reuse.")
 
 
 def run_step(base, state, step, runner):
@@ -313,40 +364,45 @@ def status(base):
 
 
 def execute(mode):
+    if mode not in {"all", "resume", "status"}:
+        raise ValueError("Expected all, resume or status")
     STORE.mkdir(exist_ok=True)
     current = STORE / "current"
     if mode == "status":
         if current.exists():
             status(current.resolve())
         else:
-            print("No compact run yet")
+            print("No Imago run yet")
         return 0
     with (STORE / "run.lock").open("w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise RuntimeError("Another study is already active. Use make status.") from None
-        env = preflight()
-        manifest = inputs()
+            raise RuntimeError("Another study is already active. Use make status-imago.") from None
         state: dict
         if mode == "resume":
             if not current.exists():
-                raise RuntimeError("No compact run found. Start with make all.")
+                raise RuntimeError("No Imago run found. Start with make all-imago.")
             base = current.resolve(strict=True)
             state = read(base / "state.json")
-            if (
-                read(base / "environment.json") != env
-                or read(base / "inputs.json") != manifest
-                or fingerprints(base, manifest) != manifest
-            ):
-                raise RuntimeError("Source, hardware or environment changed. Start a new make all.")
+            # A completed study can be checked against its own snapshot after
+            # a rename. Only an interrupted run will execute training code.
+            frozen = read(base / "inputs.json")
+            if fingerprints(base, frozen) != frozen:
+                raise RuntimeError("Source files changed inside the saved study")
             if state["status"] == "passed":
-                for label, finished in state["done"].items():
-                    if fingerprints(base, finished["files"]) != finished["files"]:
-                        raise RuntimeError(f"Output changed after {label}")
-                print("Already passed. See reports/latest/REPORT.md")
+                verify_outputs(base, state)
+                print(f"Already passed. See {base / 'report/REPORT.md'}")
                 return 0
+            env = preflight()
+            manifest = inputs()
+            if read(base / "environment.json") != env or frozen != manifest:
+                raise RuntimeError(
+                    "Source, hardware or environment changed. Start a new make all-imago."
+                )
         else:
+            env = preflight()
+            manifest = inputs()
             base = STORE / (time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6])
             for name in manifest:
                 dest = base / name
@@ -356,22 +412,27 @@ def execute(mode):
                 raise RuntimeError("Inputs changed while copying")
             atomic_json(base / "environment.json", env)
             atomic_json(base / "inputs.json", manifest)
-            state = dict(done={}, created=time.time(), stage="setup", status="starting")
-        setup_js(base)
-        if inputs() != manifest or fingerprints(base, manifest) != manifest:
-            raise RuntimeError("Run inputs changed during setup")
-        policy = load_config_with_base(base / "configs/compact.yaml")["compact"]
+            state = dict(done={}, created=time.time())
+        policy = load_config_with_base(base / "configs/imago.yaml")["imago"]
         steps = plan(env, policy)
-        state.update(count=len(steps), trials=policy["trials"])
+        state.update(count=len(steps), trials=policy["trials"], stage="setup", status="starting")
         atomic_json(base / "state.json", state)
         link(base, current)
-        print(f"Run directory {base}. Use make status or make resume.", flush=True)
+        print(f"Run directory {base}. Use make status-imago or make resume-imago.", flush=True)
+        print(
+            f"Using {env['threads']} CPUs, {env['domains']} concurrent training domains "
+            f"and up to {env['workers']} evaluation workers.",
+            flush=True,
+        )
         child_env = dict(
             os.environ,
             PYTHONPATH=str(base),
             MPLBACKEND="Agg",
             PYTHONUNBUFFERED="1",
-            OMP_NUM_THREADS=str(env["threads"]),
+            BFFM_IMAGO_WORKERS=str(env["workers"]),
+            BFFM_IMAGO_DOMAINS=str(env["domains"]),
+            VECLIB_MAXIMUM_THREADS="1",
+            MKL_NUM_THREADS="1",
             OPENBLAS_NUM_THREADS="1",
             BFFM_FIXTURE_DIR=str(base / "runtime"),
             MODEL_DIR=str(base / OUT),
@@ -382,11 +443,18 @@ def execute(mode):
         with (base / "run.log").open("a") as log:
 
             def run(cmd):
+                # Match the OpenMP limit to each fit. Simulation workers each
+                # predict one row at a time and never need nested threads.
+                omp = int(env["threads"])
+                if state["stage"] in {"tune", "train", "validate", "baselines", "validation-study"}:
+                    omp //= int(env["domains"])
+                elif state["stage"] == "simulate":
+                    omp = 1
                 print(" ".join(cmd), file=log, flush=True)
                 with subprocess.Popen(
                     cmd,
                     cwd=base,
-                    env=child_env,
+                    env=dict(child_env, OMP_NUM_THREADS=str(omp)),
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
@@ -405,6 +473,9 @@ def execute(mode):
                         raise RuntimeError(f"{cmd[1]} exited {proc.returncode}. See {base}/run.log")
 
             try:
+                setup_js(base)
+                if inputs() != manifest or fingerprints(base, manifest) != manifest:
+                    raise RuntimeError("Run inputs changed during setup")
                 state["runtime_failures"] = []
                 for step in steps:
                     try:
@@ -413,7 +484,7 @@ def execute(mode):
                         if step[0] not in {"python", "web", "typescript"}:
                             raise
                         # Preserve all scientific evidence if a wrapper fails.
-                        # Failed runtime checks remain pending for make resume.
+                        # Failed runtime checks remain pending for make resume-imago.
                         state["runtime_failures"].append(step[0])
                 if (
                     resources() != env
@@ -423,7 +494,10 @@ def execute(mode):
                     raise RuntimeError("Source or environment changed while running")
                 state.update(stage="report", status="reporting")
                 atomic_json(base / "state.json", state)
-                run([PY, "scripts/compact_evidence.py", "report"])
+                run([PY, "scripts/imago_evidence.py", "report"])
+                # A long study can outlive changes to the tested bundle or
+                # evidence. Verify their recorded bytes before promotion.
+                verify_outputs(base, state)
                 passed = read(base / "report/acceptance.json")["passed"]
                 link(base / "report", ROOT / "reports/latest")
                 if passed:

@@ -44,6 +44,8 @@ ${scores}
 
 ## HOW TO INTERPRET AND DISCUSS SCORES
 
+Explain that these estimates compare scores with self-selected online volunteers in the Open-Source Psychometrics Project training sample. Keep comparisons relative to that group. Avoid claims about the general population or exact percentages of people who scored lower.
+
 When discussing any domain, NEVER cite the percentile number directly. Instead, translate scores into natural, intuitive language using this guide:
 
 - 80th percentile and above → "very high", "quite strong", "clearly high"

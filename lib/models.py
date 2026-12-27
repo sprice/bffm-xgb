@@ -20,8 +20,11 @@ from pathlib import Path
 from typing import Any
 
 import joblib
+import numpy as np
 
 from lib.constants import DOMAINS, LEGACY_MODEL_STEM, MODEL_STEM, QUANTILE_NAME_LIST
+from lib.imago import ImagoRegressor, features
+from lib.parallelism import imago_domains, ordered_map
 
 log = logging.getLogger(__name__)
 
@@ -74,3 +77,28 @@ def missing_models(domain_models: dict[str, dict[str, Any]]) -> list[str]:
             if q_name not in models:
                 missing.append(f"{domain}_{q_name}")
     return missing
+
+
+def predict_domains(domain_models: dict[str, dict[str, Any]], x: Any, *, workers: int | None = None):
+    """Predict in domain order, sharing the feature transform across Imago heads."""
+    first = next(iter(domain_models.values()), {}).get("q05")
+    matrix = x
+    shared = False
+    if isinstance(first, ImagoRegressor):
+        shared = all(
+            isinstance(model, ImagoRegressor)
+            and (first.centers is model.centers or np.array_equal(first.centers, model.centers))
+            for models in domain_models.values()
+            for model in models.values()
+        )
+        if shared:
+            matrix = features(x, first.centers)
+
+    def predict(domain: str):
+        models = domain_models[domain]
+        return domain, tuple(
+            (models[q].estimator if shared else models[q]).predict(matrix)
+            for q in QUANTILE_NAME_LIST
+        )
+
+    return ordered_map(predict, domain_models, workers or imago_domains())

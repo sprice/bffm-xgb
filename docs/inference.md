@@ -1,6 +1,8 @@
 # Inference Guide
 
-Pass the path to `reports/accepted` to either wrapper for the compact model. Supply the keyed Mini-IPIP answers using the IDs in `config.primary_form.items`. The web server does its own reverse scoring on raw answers. See the [compact run guide](compact.md). The remaining instructions and figures describe the earlier workflow.
+For the standalone download, follow the [Imago release guide](imago-release.md). Use `Imago()` in Python or `await loadImago()` in TypeScript from the examples in `output/imago/`. Both accept original answers for `mini_ipip` or `bffm_50` and handle reverse scoring. For Imago Adaptive 25, pass the same 20 Mini-IPIP answers to `scorer.start_adaptive(answers)` or `await predict.startAdaptive(answers)`. Use the returned IDs to ask five questions and pass only those additional answers to the returned `finish` function.
+
+For the internal study, pass the path to `reports/accepted` to either research wrapper. Supply the keyed Mini-IPIP answers using the IDs in `config.primary_form.items`. The web server does its own reverse scoring on raw answers. See the [Imago training guide](imago.md). The remaining instructions and figures describe the earlier workflow.
 
 ## Overview
 

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it, expect } from "vitest";
-import { reverseScore } from "./reverse-score";
+import { isMiniIpip, reverseScore } from "./reverse-score";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const canonical = JSON.parse(
@@ -27,6 +27,14 @@ const FORWARD_KEYED = [
   "est2", "est4",
   "opn1", "opn3", "opn5", "opn7", "opn8", "opn9", "opn10",
 ];
+
+it("accepts only the fixed 20-item set for Mini-IPIP", () => {
+  const ids = canonical.mini_ipip_20;
+  expect(isMiniIpip([...ids].reverse())).toBe(true);
+  expect(isMiniIpip(ids.slice(1))).toBe(false);
+  expect(isMiniIpip([...ids.slice(1), ids[1]])).toBe(false);
+  expect(isMiniIpip([...ids.slice(1), "ext3"])).toBe(false);
+});
 
 describe("reverseScore", () => {
   it("applies 6-x transform to reverse-keyed items", () => {

@@ -10,7 +10,8 @@
 import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import { clearResultsHash, loadResultsHash, saveResultsHash } from "./hooks/use-assessment";
 import { ITEMS } from "./items";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -23,6 +24,25 @@ const canonical = JSON.parse(
 ) as { mini_ipip_20: string[]; reverse_keyed: Record<string, boolean> };
 
 describe("deployed 20-item form vs canonical set", () => {
+  it("keeps saved results separate from the previous questionnaire", () => {
+    const storage = new Map([["bffm-results", "previous"]]);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    });
+    try {
+      expect(loadResultsHash()).toBeNull();
+      saveResultsHash("current");
+      expect(loadResultsHash()).toBe("current");
+      clearResultsHash();
+      expect(loadResultsHash()).toBeNull();
+      expect(storage.get("bffm-results")).toBe("previous");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("has exactly 20 items", () => {
     expect(ITEMS).toHaveLength(20);
     expect(canonical.mini_ipip_20).toHaveLength(20);

@@ -1,5 +1,6 @@
 import { ITEMS } from "../client/items";
-import { existsSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
@@ -8,26 +9,19 @@ import { reverseScore } from "./reverse-score";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-// Model lives in web/model (symlink or copy) or fallback to output/reference.
-// In CI, MODEL_DIR is set to the committed tests/fixtures/golden bundle.
-const MODEL_DIR =
-  process.env.MODEL_DIR ||
-  resolve(__dirname, "..", "..", "model");
-const HAS_MODEL = existsSync(resolve(MODEL_DIR, "config.json"));
-
-// REQUIRE_ARTIFACTS=1 (set in CI) turns a missing model into a hard failure, so
-// these real-inference tests can never silently vanish into a green skip.
-if (process.env.REQUIRE_ARTIFACTS === "1" && !HAS_MODEL) {
-  throw new Error(
-    `REQUIRE_ARTIFACTS=1 but no model.config.json found at MODEL_DIR=${MODEL_DIR}`
-  );
-}
+// A clean checkout includes the research config but not its large model.
+// Only use the fixture fallback when no specific model was requested.
+const local = resolve(__dirname, "..", "..", "model");
+const MODEL_DIR = process.env.MODEL_DIR || (
+  existsSync(resolve(local, "model.onnx"))
+    ? local
+    : resolve(__dirname, "../../../tests/fixtures/golden")
+);
 
 // The committed golden fixture is trained on synthetic data, so directional
 // "high input -> high percentile" assertions (which encode the REAL model's
 // learned personality structure) are meaningful only against the real model.
 const IS_FIXTURE =
-  HAS_MODEL &&
   JSON.parse(readFileSync(resolve(MODEL_DIR, "config.json"), "utf-8"))
     ?.provenance?.git_hash === "fixture";
 
@@ -42,7 +36,6 @@ const MIXED = Object.fromEntries(ITEMS.map(({id}, i) => [id, 1 + i % 5]));
 let predictor: IPIPBFFMPredictor;
 
 beforeAll(async () => {
-  if (!HAS_MODEL) return;
   predictor = await IPIPBFFMPredictor.create(MODEL_DIR);
 }, 30_000);
 
@@ -50,7 +43,7 @@ afterAll(() => {
   predictor?.dispose();
 });
 
-describe.skipIf(!HAS_MODEL)("Web scoring pipeline", () => {
+describe("Web scoring pipeline", () => {
   it("all percentiles are in [0, 100]", async () => {
     for (const input of [ALL_HIGH, ALL_LOW, MIXED]) {
       const scored = reverseScore(input);
@@ -113,4 +106,24 @@ describe.skipIf(!HAS_MODEL)("Web scoring pipeline", () => {
       }
     }
   });
+});
+
+it("rejects Imago configurations that would silently mis-score answers", async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), "imago-config-"));
+  try {
+    const path = resolve(dir, "config.json");
+    const features = DOMAINS.flatMap(d => Array.from({ length: 10 }, (_, i) => d + (i + 1)));
+    const config = {
+      model_name: "imago", model_file: "model.onnx",
+      input: { feature_names: features.reverse() },
+      norms: { ext: { mean: 3, sd: 0 } },
+    };
+    writeFileSync(path, JSON.stringify(config));
+    await expect(IPIPBFFMPredictor.create(dir)).rejects.toThrow(/feature order/);
+    features.reverse();
+    writeFileSync(path, JSON.stringify(config));
+    await expect(IPIPBFFMPredictor.create(dir)).rejects.toThrow(/norms for ext/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
